@@ -75,7 +75,7 @@
         <label class="block text-sm font-semibold text-slate-700 mb-1" for="login-password">Password</label>
         <input type="password" id="login-password" required class="w-full border border-slate-300 rounded-xl px-4 py-2.5 bg-white focus:border-amber-500 focus:ring-1 focus:ring-amber-500 outline-none transition">
       </div>
-      <button type="submit" class="w-full bg-slate-900 text-amber-500 font-bold py-3 rounded-xl hover:bg-slate-800 transition shadow-lg mt-2">Masuk</button>
+      <button id="login-submit-btn" type="submit" class="w-full bg-slate-900 text-amber-500 font-bold py-3 rounded-xl hover:bg-slate-800 transition shadow-lg mt-2 disabled:opacity-60">Masuk</button>
     </form>
    </div>
   </section>
@@ -624,12 +624,24 @@
   </div>
   
   <script type="module">
-    // Import the functions you need from the SDKs you need
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
     import { getAnalytics } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-analytics.js";
-    import { getFirestore, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+    import {
+      getFirestore,
+      initializeFirestore,
+      persistentLocalCache,
+      persistentMultipleTabManager,
+      collection,
+      doc,
+      getDoc,
+      getDocs,
+      setDoc,
+      updateDoc,
+      deleteDoc,
+      onSnapshot,
+      writeBatch
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-    // Your web app's Firebase configuration
     const firebaseConfig = {
       apiKey: "AIzaSyBLDU0ghiAaiJPkJ4-LUkjgAFXOZn8QVlo",
       authDomain: "pasarma-cd127.firebaseapp.com",
@@ -640,73 +652,26 @@
       measurementId: "G-9GVBG5PHZX"
     };
 
-    // Initialize Firebase
     const app = initializeApp(firebaseConfig);
-    const analytics = getAnalytics(app);
-    const db = getFirestore(app);
+    try { getAnalytics(app); } catch (_) {}
 
-    // Fungsi Sinkronisasi Penyimpanan ke Firebase Firestore
-    async function saveFirebaseDoc(docName, dataObj) {
-      try {
-        await setDoc(doc(db, "lapas_argamakmur", docName), {
-          data: JSON.stringify(dataObj),
-          updatedAt: Date.now()
-        });
-      } catch (err) {
-        console.error("Gagal menyimpan ke Firebase:", err);
-      }
+    let db;
+    try {
+      db = initializeFirestore(app, {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager()
+        })
+      });
+    } catch (err) {
+      console.warn("Persistent local cache fallback:", err);
+      db = getFirestore(app);
     }
 
-    // Fungsi Pendengar Realtime Firebase (Sinkronisasi Otomatis)
-    function setupFirebaseListeners() {
-      onSnapshot(doc(db, "lapas_argamakmur", "wbp_data"), (docSnap) => {
-        if (docSnap.exists() && docSnap.data().data) {
-          allData = JSON.parse(docSnap.data().data);
-          localStorage.setItem('wbp_data', docSnap.data().data);
-          autoCleanHistory();
-          renderAll();
-        }
-      }, (err) => { console.warn("Firebase wbp_data offline/warning:", err); });
-
-      onSnapshot(doc(db, "lapas_argamakmur", "wbp_users"), (docSnap) => {
-        if (docSnap.exists() && docSnap.data().data) {
-          usersData = JSON.parse(docSnap.data().data);
-          localStorage.setItem('wbp_users', docSnap.data().data);
-          const accSec = document.getElementById("admin-accounts-section");
-          if (accSec && !accSec.classList.contains("hidden")) {
-            renderUsersTable();
-          }
-        }
-      }, (err) => { console.warn("Firebase wbp_users offline/warning:", err); });
-
-      onSnapshot(doc(db, "lapas_argamakmur", "wbp_sessions"), (docSnap) => {
-        if (docSnap.exists() && docSnap.data().data) {
-          sessionsData = JSON.parse(docSnap.data().data);
-          localStorage.setItem('wbp_sessions', docSnap.data().data);
-          const sessSec = document.getElementById("admin-sessions-section");
-          if (sessSec && !sessSec.classList.contains("hidden")) {
-            renderSessionsTable();
-          }
-        }
-      }, (err) => { console.warn("Firebase wbp_sessions offline/warning:", err); });
-
-      onSnapshot(doc(db, "lapas_argamakmur", "wbp_notifications"), (docSnap) => {
-        if (docSnap.exists() && docSnap.data().data) {
-          notificationsData = JSON.parse(docSnap.data().data);
-          localStorage.setItem('wbp_notifications', docSnap.data().data);
-          renderNotifications();
-        }
-      }, (err) => { console.warn("Firebase wbp_notifications offline/warning:", err); });
-
-      // TAMBAHAN: Listener realtime untuk settings logo dan judul agar tersebar ke semua browser secara instan
-      onSnapshot(doc(db, "lapas_argamakmur", "wbp_settings"), (docSnap) => {
-        if (docSnap.exists() && docSnap.data().data) {
-          settingsData = JSON.parse(docSnap.data().data);
-          loadLogo();
-          loadFrontText();
-        }
-      }, (err) => { console.warn("Firebase wbp_settings offline/warning:", err); });
-    }
+    const COL_WBP = "wbp_records";
+    const COL_USERS = "wbp_users";
+    const COL_SESSIONS = "wbp_sessions";
+    const COL_NOTIFS = "wbp_notifications";
+    const LEGACY_COL = "lapas_argamakmur";
 
     let currentRole = "";
     let activeUser = null;
@@ -715,23 +680,23 @@
     let usersData = [];
     let sessionsData = [];
     let notificationsData = [];
-    
-    // TAMBAHAN: Menampung data logo dan text agar tidak bergantung penuh pada localstorage
+    let isInitialSyncDone = false;
+    let isCleaningHistory = false;
+    let isCleaningNotifs = false;
+
     let settingsData = {
       logo: null,
       title: null,
       subtitle: null
     };
-    
-    let deleteTarget = null;
+
     let mutasiTarget = null;
     let bebasTarget = null;
-    
+
     let currentTab = "data";
     let notificationFilter = "all";
     let blokNavigation = { view: "blocks", currentBlock: null, currentRoom: null };
 
-    // Hak Akses (Admin Memiliki Penuh ke Semua Layanan + Update ubah status untuk admin & register)
     const permissions = {
       register: { add: true, editPlace: false, delete: false, bebas: true, mutasi: true, changeStatus: true },
       kplp: { add: false, editPlace: true, delete: false, bebas: false, mutasi: false, changeStatus: false },
@@ -741,17 +706,302 @@
 
     const roleLabels = { register: "Register", kplp: "KPLP", regu: "Regu Jaga", admin: "Admin" };
 
-    // LOGO & FRONT TEXT LOGIC (PERBAIKAN AGAR TERSIMPAN DI FIREBASE)
-    
-    function saveSettings() {
-        saveFirebaseDoc('wbp_settings', settingsData);
+    function generateUniqueId(prefix) {
+      if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+        return `${prefix}_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
+      }
+      return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
     }
 
+    function makeSafeDocId(prefix, rawKey) {
+      const encoded = Array.from(new TextEncoder().encode(String(rawKey)))
+        .map(b => b.toString(16).padStart(2, "0"))
+        .join("");
+      return `${prefix}_${encoded}`;
+    }
+
+    function extractTimestampFromId(id) {
+      if (!id || typeof id !== "string") return 0;
+      const match = id.match(/_(\d{12,15})/);
+      return match ? Number(match[1]) : 0;
+    }
+
+    function handleFirebaseError(context, err) {
+      console.error(`Firebase error (${context}):`, err);
+      if (err && err.code === "permission-denied") {
+        showToast("Akses Firebase ditolak (Firestore Rules). Periksa aturan database Firebase Anda.", "error");
+      } else {
+        showToast(`Gagal menyimpan ${context} ke Firebase: ${err?.message || "Periksa koneksi internet."}`, "error");
+      }
+    }
+
+    async function deleteDocsInBatches(collectionName, docIds) {
+      if (!docIds || docIds.length === 0) return;
+      const chunkSize = 400;
+      for (let i = 0; i < docIds.length; i += chunkSize) {
+        const chunk = docIds.slice(i, i + chunkSize);
+        const batch = writeBatch(db);
+        chunk.forEach(id => {
+          batch.delete(doc(db, collectionName, id));
+        });
+        await batch.commit();
+      }
+    }
+
+    // MIGRASI DATA LAMA (SATU DOKUMEN) KE KOLEKSI PER-DOKUMEN AGAR DATA LAMA TETAP AMAN & TIDAK HILANG
+    async function migrateLegacyArrayCollection(legacyDocName, targetColName, getDocId, normalizeItem) {
+      const legacyRef = doc(db, LEGACY_COL, legacyDocName);
+      const legacySnap = await getDoc(legacyRef);
+      if (!legacySnap.exists()) return;
+
+      const legacyPayload = legacySnap.data();
+      if (!legacyPayload || legacyPayload.migratedToCollection || !legacyPayload.data) return;
+
+      let parsed = [];
+      try {
+        parsed = JSON.parse(legacyPayload.data);
+      } catch (e) {
+        console.warn(`Gagal parse legacy ${legacyDocName}:`, e);
+        return;
+      }
+
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const existingSnap = await getDocs(collection(db, targetColName));
+        const existingIds = new Set(existingSnap.docs.map(d => d.id));
+        const baseTs = Date.now() - parsed.length * 1000;
+
+        const itemsToWrite = [];
+        parsed.forEach((raw, idx) => {
+          const item = normalizeItem(raw, idx, baseTs);
+          const docId = getDocId(item);
+          if (docId && !existingIds.has(docId)) {
+            itemsToWrite.push({ docId, item });
+            existingIds.add(docId);
+          }
+        });
+
+        const chunkSize = 400;
+        for (let i = 0; i < itemsToWrite.length; i += chunkSize) {
+          const chunk = itemsToWrite.slice(i, i + chunkSize);
+          const batch = writeBatch(db);
+          chunk.forEach(({ docId, item }) => {
+            batch.set(doc(db, targetColName, docId), item);
+          });
+          await batch.commit();
+        }
+      }
+
+      // Tandai sudah dimigrasi tanpa menghapus field data lama sebagai cadangan aman
+      await setDoc(legacyRef, {
+        migratedToCollection: true,
+        migratedAt: Date.now()
+      }, { merge: true });
+    }
+
+    async function migrateLegacyDataIfNeeded() {
+      await migrateLegacyArrayCollection(
+        "wbp_data",
+        COL_WBP,
+        (item) => item.id,
+        (raw, idx, baseTs) => {
+          const id = raw.id || generateUniqueId("wbp");
+          return {
+            id,
+            name: raw.name || "",
+            caseType: raw.caseType || "Pidum",
+            statusType: raw.statusType || "Narapidana",
+            blok: raw.blok || "",
+            room: raw.room || "",
+            is_free: Boolean(raw.is_free),
+            bebas_type: raw.bebas_type || "",
+            bebas_date: raw.bebas_date || "",
+            is_mutasi: Boolean(raw.is_mutasi),
+            mutasi_tujuan: raw.mutasi_tujuan || "",
+            mutasi_date: raw.mutasi_date || "",
+            createdAt: Number(raw.createdAt) || extractTimestampFromId(id) || (baseTs + idx),
+            updatedAt: Number(raw.updatedAt) || Date.now()
+          };
+        }
+      );
+
+      await migrateLegacyArrayCollection(
+        "wbp_users",
+        COL_USERS,
+        (item) => item.id,
+        (raw, idx, baseTs) => {
+          const id = raw.id || generateUniqueId("u");
+          return {
+            id,
+            username: raw.username || "",
+            password: raw.password || "",
+            role: raw.role || "register",
+            createdAt: Number(raw.createdAt) || extractTimestampFromId(id) || (baseTs + idx),
+            updatedAt: Number(raw.updatedAt) || Date.now()
+          };
+        }
+      );
+
+      await migrateLegacyArrayCollection(
+        "wbp_sessions",
+        COL_SESSIONS,
+        (item) => makeSafeDocId("sess", item.username || ("anon_" + Date.now())),
+        (raw) => ({
+          username: raw.username || "",
+          role: raw.role || "register",
+          loginAt: raw.loginAt || new Date().toISOString(),
+          status: raw.status || "Offline",
+          updatedAt: Number(raw.updatedAt) || Date.now()
+        })
+      );
+
+      await migrateLegacyArrayCollection(
+        "wbp_notifications",
+        COL_NOTIFS,
+        (item) => item.id,
+        (raw) => ({
+          id: raw.id || generateUniqueId("notif"),
+          title: raw.title || "",
+          message: raw.message || "",
+          type: raw.type || "new",
+          timestamp: raw.timestamp || new Date().toISOString(),
+          isRead: Boolean(raw.isRead)
+        })
+      );
+
+      // Pastikan akun admin default ada jika koleksi wbp_users di Firebase masih benar-benar kosong
+      const usersSnap = await getDocs(collection(db, COL_USERS));
+      if (usersSnap.empty) {
+        const defaultAdmin = {
+          id: "u1",
+          username: "admin",
+          password: "admin123",
+          role: "admin",
+          createdAt: Date.now(),
+          updatedAt: Date.now()
+        };
+        await setDoc(doc(db, COL_USERS, "u1"), defaultAdmin);
+      }
+
+      // Sinkronkan settings awal (mendukung format lama JSON string maupun format field langsung)
+      const settingsSnap = await getDoc(doc(db, LEGACY_COL, "wbp_settings"));
+      if (settingsSnap.exists()) {
+        applySettingsSnapshot(settingsSnap.data());
+      } else {
+        loadLogo();
+        loadFrontText();
+      }
+    }
+
+    function applySettingsSnapshot(raw) {
+      if (!raw) return;
+      let legacyObj = {};
+      if (raw.data && typeof raw.data === "string") {
+        try { legacyObj = JSON.parse(raw.data) || {}; } catch (_) {}
+      }
+      settingsData = {
+        logo: raw.logo !== undefined ? raw.logo : (legacyObj.logo || null),
+        title: raw.title !== undefined ? raw.title : (legacyObj.title || null),
+        subtitle: raw.subtitle !== undefined ? raw.subtitle : (legacyObj.subtitle || null)
+      };
+      loadLogo();
+      loadFrontText();
+    }
+
+    function setupFirebaseListeners() {
+      onSnapshot(collection(db, COL_WBP), (querySnap) => {
+        const list = querySnap.docs.map(d => ({ ...d.data(), id: d.data().id || d.id }));
+        list.sort((a, b) => {
+          const ta = Number(a.createdAt) || extractTimestampFromId(a.id) || 0;
+          const tb = Number(b.createdAt) || extractTimestampFromId(b.id) || 0;
+          return ta - tb;
+        });
+        allData = list;
+        if (isInitialSyncDone) {
+          autoCleanHistory();
+        }
+        renderAll();
+      }, (err) => {
+        console.warn("Firebase wbp_records listener error:", err);
+      });
+
+      onSnapshot(collection(db, COL_USERS), (querySnap) => {
+        const list = querySnap.docs.map(d => ({ ...d.data(), id: d.data().id || d.id }));
+        list.sort((a, b) => {
+          if (a.id === "u1") return -1;
+          if (b.id === "u1") return 1;
+          const ta = Number(a.createdAt) || extractTimestampFromId(a.id) || 0;
+          const tb = Number(b.createdAt) || extractTimestampFromId(b.id) || 0;
+          return ta - tb;
+        });
+        usersData = list;
+        if (activeUser) {
+          const updatedSelf = usersData.find(u => u.id === activeUser.id);
+          if (updatedSelf) activeUser = { ...updatedSelf };
+        }
+        const accSec = document.getElementById("admin-accounts-section");
+        if (accSec && !accSec.classList.contains("hidden")) {
+          renderUsersTable();
+        }
+      }, (err) => {
+        console.warn("Firebase wbp_users listener error:", err);
+      });
+
+      onSnapshot(collection(db, COL_SESSIONS), (querySnap) => {
+        const list = querySnap.docs.map(d => d.data());
+        list.sort((a, b) => new Date(b.loginAt || 0).getTime() - new Date(a.loginAt || 0).getTime());
+        sessionsData = list;
+        const sessSec = document.getElementById("admin-sessions-section");
+        if (sessSec && !sessSec.classList.contains("hidden")) {
+          renderSessionsTable();
+        }
+      }, (err) => {
+        console.warn("Firebase wbp_sessions listener error:", err);
+      });
+
+      onSnapshot(collection(db, COL_NOTIFS), (querySnap) => {
+        const list = querySnap.docs.map(d => ({ ...d.data(), id: d.data().id || d.id }));
+        list.sort((a, b) => new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime());
+        notificationsData = list;
+        if (isInitialSyncDone) {
+          autoCleanNotifications();
+        }
+        renderNotifications();
+      }, (err) => {
+        console.warn("Firebase wbp_notifications listener error:", err);
+      });
+
+      onSnapshot(doc(db, LEGACY_COL, "wbp_settings"), (docSnap) => {
+        if (docSnap.exists()) {
+          applySettingsSnapshot(docSnap.data());
+        } else {
+          loadLogo();
+          loadFrontText();
+        }
+      }, (err) => {
+        console.warn("Firebase wbp_settings listener error:", err);
+      });
+    }
+
+    const initialSyncPromise = (async () => {
+      try {
+        await migrateLegacyDataIfNeeded();
+        // Pastikan usersData langsung tersedia untuk login segera setelah migrasi
+        const usersSnap = await getDocs(collection(db, COL_USERS));
+        usersData = usersSnap.docs.map(d => ({ ...d.data(), id: d.data().id || d.id }));
+        isInitialSyncDone = true;
+      } catch (err) {
+        console.error("Sinkronisasi awal Firebase gagal:", err);
+      } finally {
+        setupFirebaseListeners();
+      }
+    })();
+
+    // LOGO & FRONT TEXT LOGIC (TERSIMPAN PERMANEN DI FIREBASE)
     function loadLogo() {
       const defaultLogo = "https://images.unsplash.com/photo-1589829085413-56de8ae18c73?auto=format&fit=crop&q=80&w=200&h=200";
-      // Ambil dari settingsData (bersumber dari firebase), bukan localstorage
       const savedLogo = settingsData.logo || defaultLogo;
-      document.getElementById('front-logo-img').src = savedLogo;
+      const img = document.getElementById("front-logo-img");
+      if (img) img.src = savedLogo;
     }
 
     function loadFrontText() {
@@ -759,139 +1009,186 @@
       const defaultSubtitle = "Lapas Kelas IIB Arga Makmur";
       const savedTitle = settingsData.title || defaultTitle;
       const savedSubtitle = settingsData.subtitle || defaultSubtitle;
-      document.getElementById('role-page-title').textContent = savedTitle;
-      document.getElementById('role-page-subtitle').textContent = savedSubtitle;
-      if (document.getElementById('front-new-title')) {
-        document.getElementById('front-new-title').value = savedTitle;
-        document.getElementById('front-new-subtitle').value = savedSubtitle;
+      const titleEl = document.getElementById("role-page-title");
+      const subEl = document.getElementById("role-page-subtitle");
+      if (titleEl) titleEl.textContent = savedTitle;
+      if (subEl) subEl.textContent = savedSubtitle;
+      if (document.getElementById("front-new-title")) {
+        document.getElementById("front-new-title").value = savedTitle;
+        document.getElementById("front-new-subtitle").value = savedSubtitle;
       }
     }
 
-    function uploadLogo() {
-      const fileInput = document.getElementById('logo-file-input');
+    function compressLogoToDataUrl(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error("Gagal membaca file gambar"));
+        reader.onload = () => {
+          const img = new Image();
+          img.onerror = () => reject(new Error("Format gambar tidak valid"));
+          img.onload = () => {
+            const maxDim = 512;
+            let width = img.width;
+            let height = img.height;
+            if (width > maxDim || height > maxDim) {
+              if (width >= height) {
+                height = Math.round((height * maxDim) / width);
+                width = maxDim;
+              } else {
+                width = Math.round((width * maxDim) / height);
+                height = maxDim;
+              }
+            }
+            const canvas = document.createElement("canvas");
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext("2d");
+            ctx.drawImage(img, 0, 0, width, height);
+
+            // Coba PNG terlebih dahulu jika file asli PNG, namun pastikan ukuran aman < 650 KB untuk batas 1 MB Firestore
+            let dataUrl = file.type === "image/png" ? canvas.toDataURL("image/png") : canvas.toDataURL("image/jpeg", 0.85);
+            if (dataUrl.length > 650000) {
+              let quality = 0.8;
+              do {
+                dataUrl = canvas.toDataURL("image/jpeg", quality);
+                quality -= 0.1;
+              } while (dataUrl.length > 650000 && quality >= 0.3);
+            }
+            resolve(dataUrl);
+          };
+          img.src = reader.result;
+        };
+        reader.readAsDataURL(file);
+      });
+    }
+
+    async function saveSettingsFields(fields) {
+      await setDoc(doc(db, LEGACY_COL, "wbp_settings"), {
+        ...fields,
+        updatedAt: Date.now()
+      }, { merge: true });
+    }
+
+    async function uploadLogo() {
+      const fileInput = document.getElementById("logo-file-input");
       const file = fileInput.files[0];
       if (!file) return showToast("Pilih gambar terlebih dahulu!", "error");
       if (file.size > 2097152) return showToast("Ukuran gambar tidak boleh melebihi 2 MB", "error");
-      const reader = new FileReader();
-      reader.onload = function(e) {
-        // Ganti localstorage ke sinkronisasi Firebase
-        settingsData.logo = e.target.result;
-        saveSettings();
-        showToast("Logo berhasil diperbarui dan tersimpan di Firebase", "success");
-        fileInput.value = '';
-      };
-      reader.readAsDataURL(file);
-    }
-
-    function resetLogoUrl() {
-      // Hapus dari firebase
-      settingsData.logo = null;
-      saveSettings();
-      showToast("Logo dikembalikan ke default", "success");
-    }
-
-    function updateFrontText(e) {
-      e.preventDefault();
-      const title = document.getElementById('front-new-title').value.trim();
-      const subtitle = document.getElementById('front-new-subtitle').value.trim();
-      if (!title || !subtitle) return showToast("Judul dan Subjudul tidak boleh kosong!", "error");
-      
-      settingsData.title = title;
-      settingsData.subtitle = subtitle;
-      saveSettings();
-      showToast("Tulisan halaman depan berhasil diubah ke Firebase!", "success");
-    }
-
-    function resetFrontText() {
-      settingsData.title = null;
-      settingsData.subtitle = null;
-      saveSettings();
-      showToast("Tulisan halaman depan dikembalikan ke default", "success");
-    }
-
-    // USER MANAGEMENT
-    function loadUsers() {
-      const stored = localStorage.getItem('wbp_users');
-      if (stored) {
-        usersData = JSON.parse(stored);
-      } else {
-        usersData = [{ id: 'u1', username: 'admin', password: 'admin123', role: 'admin' }];
-        // PERBAIKAN: Dihapus pemanggilan saveUsersToStorage() di sini agar tidak menimpa data Firebase dengan data default saat membuka sistem dari perangkat/browser baru
+      try {
+        const compressedDataUrl = await compressLogoToDataUrl(file);
+        await saveSettingsFields({ logo: compressedDataUrl });
+        settingsData.logo = compressedDataUrl;
+        loadLogo();
+        fileInput.value = "";
+        showToast("Logo berhasil diperbarui dan tersimpan permanen di Firebase", "success");
+      } catch (err) {
+        handleFirebaseError("logo", err);
       }
     }
-    
-    function saveUsersToStorage() {
-      localStorage.setItem('wbp_users', JSON.stringify(usersData));
-      saveFirebaseDoc('wbp_users', usersData);
+
+    async function resetLogoUrl() {
+      try {
+        await saveSettingsFields({ logo: null });
+        settingsData.logo = null;
+        loadLogo();
+        showToast("Logo dikembalikan ke default", "success");
+      } catch (err) {
+        handleFirebaseError("reset logo", err);
+      }
     }
-    
-    function loadSessions() {
-      const stored = localStorage.getItem('wbp_sessions');
-      sessionsData = stored ? JSON.parse(stored) : [];
+
+    async function updateFrontText(e) {
+      e.preventDefault();
+      const title = document.getElementById("front-new-title").value.trim();
+      const subtitle = document.getElementById("front-new-subtitle").value.trim();
+      if (!title || !subtitle) return showToast("Judul dan Subjudul tidak boleh kosong!", "error");
+
+      try {
+        await saveSettingsFields({ title, subtitle });
+        settingsData.title = title;
+        settingsData.subtitle = subtitle;
+        loadFrontText();
+        showToast("Tulisan halaman depan berhasil disimpan permanen ke Firebase!", "success");
+      } catch (err) {
+        handleFirebaseError("tulisan halaman depan", err);
+      }
     }
-    
-    function saveSessionsToStorage() {
-      localStorage.setItem('wbp_sessions', JSON.stringify(sessionsData));
-      saveFirebaseDoc('wbp_sessions', sessionsData);
+
+    async function resetFrontText() {
+      try {
+        await saveSettingsFields({ title: null, subtitle: null });
+        settingsData.title = null;
+        settingsData.subtitle = null;
+        loadFrontText();
+        showToast("Tulisan halaman depan dikembalikan ke default", "success");
+      } catch (err) {
+        handleFirebaseError("reset tulisan", err);
+      }
     }
 
     // NOTIFICATION SYSTEM WITH AUTO-CLEANUP (2 DAYS)
-    function loadNotifications() {
-      const stored = localStorage.getItem('wbp_notifications');
-      notificationsData = stored ? JSON.parse(stored) : [];
-      autoCleanNotifications();
-    }
-    function saveNotifications() {
-      localStorage.setItem('wbp_notifications', JSON.stringify(notificationsData));
-      saveFirebaseDoc('wbp_notifications', notificationsData);
-    }
-    function autoCleanNotifications() {
+    async function autoCleanNotifications() {
+      if (!isInitialSyncDone || isCleaningNotifs) return;
       const twoDaysMs = 2 * 24 * 60 * 60 * 1000;
       const now = Date.now();
-      const lenBefore = notificationsData.length;
-      notificationsData = notificationsData.filter(n => (now - new Date(n.timestamp).getTime()) <= twoDaysMs);
-      if (notificationsData.length !== lenBefore) {
-        saveNotifications();
+      const expiredIds = notificationsData
+        .filter(n => {
+          const ts = new Date(n.timestamp).getTime();
+          return !Number.isNaN(ts) && ts > 0 && (now - ts) > twoDaysMs;
+        })
+        .map(n => n.id);
+
+      if (expiredIds.length > 0) {
+        isCleaningNotifs = true;
+        try {
+          await deleteDocsInBatches(COL_NOTIFS, expiredIds);
+        } catch (err) {
+          console.warn("Gagal membersihkan notifikasi kadaluarsa:", err);
+        } finally {
+          isCleaningNotifs = false;
+        }
       }
     }
-    function addNotification(title, message, type) {
-      loadNotifications();
+
+    async function addNotification(title, message, type) {
       const newNotif = {
-        id: 'notif_' + Date.now() + '_' + Math.random().toString(36).substr(2, 4),
+        id: generateUniqueId("notif"),
         title: title,
         message: message,
-        type: type, // 'new', 'bebas', 'mutasi'
+        type: type,
         timestamp: new Date().toISOString(),
         isRead: false
       };
-      notificationsData.unshift(newNotif);
-      saveNotifications();
-      renderNotifications();
+      try {
+        await setDoc(doc(db, COL_NOTIFS, newNotif.id), newNotif);
+      } catch (err) {
+        console.warn("Gagal menyimpan notifikasi ke Firebase:", err);
+      }
     }
+
     function renderNotifications() {
-      autoCleanNotifications();
-      const list = document.getElementById('notification-list');
-      const emptyMsg = document.getElementById('notification-empty');
-      const badge = document.getElementById('notification-badge');
+      const list = document.getElementById("notification-list");
+      const emptyMsg = document.getElementById("notification-empty");
+      const badge = document.getElementById("notification-badge");
       if (!list) return;
 
-      list.innerHTML = '';
-      
+      list.innerHTML = "";
+
       let filtered = notificationsData;
-      if (notificationFilter === 'new') {
-        filtered = notificationsData.filter(n => n.type === 'new');
-      } else if (notificationFilter === 'mutasi') {
-        filtered = notificationsData.filter(n => n.type === 'mutasi' || n.type === 'bebas');
+      if (notificationFilter === "new") {
+        filtered = notificationsData.filter(n => n.type === "new");
+      } else if (notificationFilter === "mutasi") {
+        filtered = notificationsData.filter(n => n.type === "mutasi" || n.type === "bebas");
       }
 
       if (filtered.length === 0) {
-        emptyMsg.classList.remove('hidden');
+        emptyMsg.classList.remove("hidden");
       } else {
-        emptyMsg.classList.add('hidden');
+        emptyMsg.classList.add("hidden");
         filtered.forEach(n => {
           const timeAgo = formatTimeAgo(n.timestamp);
-          const item = document.createElement('div');
-          item.className = `p-3 hover:bg-slate-50 transition border-b border-slate-100 notification-item ${!n.isRead ? 'is-new' : ''}`;
+          const item = document.createElement("div");
+          item.className = `p-3 hover:bg-slate-50 transition border-b border-slate-100 notification-item ${!n.isRead ? "is-new" : ""}`;
           item.innerHTML = `
             <div class="flex justify-between items-start gap-2">
               <h4 class="font-bold text-xs text-slate-900">${esc(n.title)}</h4>
@@ -905,123 +1202,156 @@
 
       const unreadCount = notificationsData.filter(n => !n.isRead).length;
       if (unreadCount > 0) {
-        badge.textContent = unreadCount > 99 ? '99+' : unreadCount;
-        badge.classList.remove('hidden');
-        badge.classList.add('flex');
+        badge.textContent = unreadCount > 99 ? "99+" : unreadCount;
+        badge.classList.remove("hidden");
+        badge.classList.add("flex");
       } else {
-        badge.classList.add('hidden');
-        badge.classList.remove('flex');
+        badge.classList.add("hidden");
+        badge.classList.remove("flex");
       }
     }
+
     function formatTimeAgo(isoString) {
       const diff = Date.now() - new Date(isoString).getTime();
       const mins = Math.floor(diff / 60000);
-      if (mins < 1) return 'Baru saja';
-      if (mins < 60) return mins + 'm yang lalu';
+      if (mins < 1) return "Baru saja";
+      if (mins < 60) return mins + "m yang lalu";
       const hours = Math.floor(mins / 60);
-      if (hours < 24) return hours + 'j yang lalu';
+      if (hours < 24) return hours + "j yang lalu";
       const days = Math.floor(hours / 24);
-      return days + 'h yang lalu';
+      return days + "h yang lalu";
     }
 
-    // WBP DATA MANAGEMENT & HISTORY AUTO-CLEANUP (2 DAYS)
-    function loadData() {
-      const stored = localStorage.getItem('wbp_data');
-      allData = stored ? JSON.parse(stored) : [];
-      autoCleanHistory();
-    }
-    function saveData() {
-      localStorage.setItem('wbp_data', JSON.stringify(allData));
-      saveFirebaseDoc('wbp_data', allData);
-    }
-    
-    function autoCleanHistory() {
+    // HISTORY AUTO-CLEANUP (2 DAYS) HANYA UNTUK DATA BEBAS & MUTASI YANG SUDAH LEWAT 2 HARI
+    async function autoCleanHistory() {
+      if (!isInitialSyncDone || isCleaningHistory) return;
       const twoDaysMs = 2 * 24 * 60 * 60 * 1000;
       const now = Date.now();
-      let changed = false;
-      allData = allData.filter(item => {
+      const expiredIds = [];
+
+      allData.forEach(item => {
         if (item.is_free && item.bebas_date) {
-          const age = now - new Date(item.bebas_date).getTime();
-          if (age > twoDaysMs) {
-            changed = true;
-            return false;
+          const ts = new Date(item.bebas_date).getTime();
+          if (!Number.isNaN(ts) && ts > 0 && (now - ts) > twoDaysMs) {
+            expiredIds.push(item.id);
+            return;
           }
         }
         if (item.is_mutasi && item.mutasi_date) {
-          const age = now - new Date(item.mutasi_date).getTime();
-          if (age > twoDaysMs) {
-            changed = true;
-            return false;
+          const ts = new Date(item.mutasi_date).getTime();
+          if (!Number.isNaN(ts) && ts > 0 && (now - ts) > twoDaysMs) {
+            expiredIds.push(item.id);
           }
         }
-        return true;
       });
-      if (changed) {
-        saveData();
+
+      if (expiredIds.length > 0) {
+        isCleaningHistory = true;
+        try {
+          await deleteDocsInBatches(COL_WBP, expiredIds);
+        } catch (err) {
+          console.warn("Gagal membersihkan riwayat kadaluarsa:", err);
+        } finally {
+          isCleaningHistory = false;
+        }
       }
     }
 
-    // TAMBAH WBP BARU (DENGAN NOTIFIKASI)
-    document.getElementById('wbp-form').addEventListener('submit', function(e) {
+    // TAMBAH WBP BARU (DISIMPAN PER DOKUMEN KE FIREBASE)
+    document.getElementById("wbp-form").addEventListener("submit", async function(e) {
       e.preventDefault();
       if (allData.length >= 999) {
-          document.getElementById('limit-warning').classList.remove('hidden');
-          return;
+        document.getElementById("limit-warning").classList.remove("hidden");
+        return;
       }
-      const nameVal = document.getElementById('f-name').value.trim();
-      const caseVal = document.getElementById('f-case').value;
-      const statusVal = document.getElementById('f-status-type').value;
+      const btnSubmit = document.getElementById("btn-submit");
+      const nameVal = document.getElementById("f-name").value.trim();
+      const caseVal = document.getElementById("f-case").value;
+      const statusVal = document.getElementById("f-status-type").value;
+      if (!nameVal) return;
 
+      const nowTs = Date.now();
       const newData = {
-          id: 'wbp_' + Date.now(),
-          name: nameVal,
-          caseType: caseVal,
-          statusType: statusVal,
-          blok: '',
-          room: '',
-          is_free: false,
-          is_mutasi: false
+        id: generateUniqueId("wbp"),
+        name: nameVal,
+        caseType: caseVal,
+        statusType: statusVal,
+        blok: "",
+        room: "",
+        is_free: false,
+        bebas_type: "",
+        bebas_date: "",
+        is_mutasi: false,
+        mutasi_tujuan: "",
+        mutasi_date: "",
+        createdAt: nowTs,
+        updatedAt: nowTs
       };
-      allData.push(newData);
-      saveData();
 
-      // Trigger Notifikasi Tahanan Baru
-      addNotification('Tahanan / WBP Baru', `${statusVal} baru ditambahkan: ${nameVal} (${caseVal}).`, 'new');
-
-      document.getElementById('wbp-form').reset();
-      toggleForm();
-      renderAll();
-      showToast("Data WBP berhasil ditambahkan", "success");
+      btnSubmit.disabled = true;
+      try {
+        await setDoc(doc(db, COL_WBP, newData.id), newData);
+        await addNotification("Tahanan / WBP Baru", `${statusVal} baru ditambahkan: ${nameVal} (${caseVal}).`, "new");
+        document.getElementById("wbp-form").reset();
+        toggleForm();
+        showToast("Data WBP berhasil ditambahkan dan tersimpan permanen", "success");
+      } catch (err) {
+        handleFirebaseError("data WBP", err);
+      } finally {
+        btnSubmit.disabled = false;
+      }
     });
 
     // LOGIN
-    document.getElementById('login-form').addEventListener('submit', function(e) {
+    document.getElementById("login-form").addEventListener("submit", async function(e) {
       e.preventDefault();
-      const u = document.getElementById('login-username').value.trim();
-      const p = document.getElementById('login-password').value;
-      
-      loadUsers();
-      const user = usersData.find(x => x.username === u && x.password === p);
-      if (user) {
-        activeUser = user;
-        loadSessions();
-        sessionsData = sessionsData.filter(s => s.username !== user.username);
-        sessionsData.push({ username: user.username, role: user.role, loginAt: new Date().toISOString(), status: 'Online' });
-        saveSessionsToStorage();
-        document.getElementById('login-username').value = '';
-        document.getElementById('login-password').value = '';
-        setupDashboardForRole(user.role);
-      } else {
-        showToast("Username atau Password salah", "error");
+      const loginBtn = document.getElementById("login-submit-btn");
+      const u = document.getElementById("login-username").value.trim();
+      const p = document.getElementById("login-password").value;
+
+      loginBtn.disabled = true;
+      try {
+        await initialSyncPromise;
+        // Ambil data user terbaru langsung dari Firebase jika daftar lokal masih kosong
+        if (usersData.length === 0) {
+          const snap = await getDocs(collection(db, COL_USERS));
+          usersData = snap.docs.map(d => ({ ...d.data(), id: d.data().id || d.id }));
+        }
+        const user = usersData.find(x => x.username === u && x.password === p);
+        if (user) {
+          activeUser = { ...user };
+          const sessId = makeSafeDocId("sess", user.username);
+          await setDoc(doc(db, COL_SESSIONS, sessId), {
+            username: user.username,
+            role: user.role,
+            loginAt: new Date().toISOString(),
+            status: "Online",
+            updatedAt: Date.now()
+          });
+          document.getElementById("login-username").value = "";
+          document.getElementById("login-password").value = "";
+          setupDashboardForRole(user.role);
+        } else {
+          showToast("Username atau Password salah", "error");
+        }
+      } catch (err) {
+        handleFirebaseError("login", err);
+      } finally {
+        loginBtn.disabled = false;
       }
     });
 
-    function logout() {
+    async function logout() {
       if (activeUser) {
-        loadSessions();
-        const s = sessionsData.find(x => x.username === activeUser.username);
-        if(s) s.status = 'Offline';
-        saveSessionsToStorage();
+        const sessId = makeSafeDocId("sess", activeUser.username);
+        try {
+          await setDoc(doc(db, COL_SESSIONS, sessId), {
+            status: "Offline",
+            updatedAt: Date.now()
+          }, { merge: true });
+        } catch (err) {
+          console.warn("Gagal memperbarui status logout:", err);
+        }
       }
       activeUser = null;
       currentRole = "";
@@ -1043,14 +1373,13 @@
       document.getElementById("btn-add").classList.toggle("hidden", !permission.add);
       document.getElementById("add-form-section").classList.add("hidden");
       document.getElementById("btn-cleanup").classList.toggle("hidden", role !== "admin");
-      
-      // Navigasi Tab Sesuai Role (Admin Mendapatkan Akses ke Semua Tab)
+
       document.getElementById("register-tabs").classList.toggle("hidden", role !== "register");
       document.getElementById("blok-tabs").classList.toggle("hidden", role !== "kplp" && role !== "regu");
       document.getElementById("admin-main-tabs").classList.toggle("hidden", role !== "admin");
-      
+
       document.getElementById("btn-admin-settings").classList.toggle("hidden", role !== "admin");
-      
+
       isAdminPanelOpen = false;
       document.getElementById("admin-tabs").classList.add("hidden");
       document.getElementById("btn-admin-settings").classList.remove("bg-white/20");
@@ -1063,16 +1392,16 @@
 
       currentTab = "data";
       activateTabGroup("data");
-      
+
       showMainView();
       renderAll();
       renderNotifications();
     }
 
     function activateTabGroup(active) {
-      const allTabBtns = document.querySelectorAll('nav button');
+      const allTabBtns = document.querySelectorAll("nav button");
       allTabBtns.forEach(btn => {
-        if (btn.id.endsWith('-' + active)) {
+        if (btn.id.endsWith("-" + active)) {
           btn.classList.add("tab-active");
           btn.classList.remove("text-slate-500");
         } else {
@@ -1084,30 +1413,30 @@
 
     function toggleAdminPanel() {
       isAdminPanelOpen = !isAdminPanelOpen;
-      const adminBtn = document.getElementById('btn-admin-settings');
-      if(isAdminPanelOpen) {
-        document.getElementById('register-tabs').classList.add('hidden');
-        document.getElementById('blok-tabs').classList.add('hidden');
-        document.getElementById('admin-main-tabs').classList.add('hidden');
-        document.getElementById('stats-section').classList.add('hidden');
-        document.getElementById('charts-section').classList.add('hidden');
-        document.getElementById('action-bar').classList.add('hidden');
-        document.getElementById('admin-tabs').classList.remove('hidden');
-        adminBtn.classList.add('bg-white/20');
-        switchAdminTab('admin-accounts');
+      const adminBtn = document.getElementById("btn-admin-settings");
+      if (isAdminPanelOpen) {
+        document.getElementById("register-tabs").classList.add("hidden");
+        document.getElementById("blok-tabs").classList.add("hidden");
+        document.getElementById("admin-main-tabs").classList.add("hidden");
+        document.getElementById("stats-section").classList.add("hidden");
+        document.getElementById("charts-section").classList.add("hidden");
+        document.getElementById("action-bar").classList.add("hidden");
+        document.getElementById("admin-tabs").classList.remove("hidden");
+        adminBtn.classList.add("bg-white/20");
+        switchAdminTab("admin-accounts");
       } else {
-        document.getElementById('admin-tabs').classList.add('hidden');
-        adminBtn.classList.remove('bg-white/20');
-        if (currentRole === "register") document.getElementById('register-tabs').classList.remove('hidden');
-        else if (currentRole === "admin") document.getElementById('admin-main-tabs').classList.remove('hidden');
-        else document.getElementById('blok-tabs').classList.remove('hidden');
-        switchTab('data');
+        document.getElementById("admin-tabs").classList.add("hidden");
+        adminBtn.classList.remove("bg-white/20");
+        if (currentRole === "register") document.getElementById("register-tabs").classList.remove("hidden");
+        else if (currentRole === "admin") document.getElementById("admin-main-tabs").classList.remove("hidden");
+        else document.getElementById("blok-tabs").classList.remove("hidden");
+        switchTab("data");
       }
     }
 
     function switchTab(tab) {
-      currentTab = tab; 
-      activateTabGroup(tab); 
+      currentTab = tab;
+      activateTabGroup(tab);
       hideAllSections();
       if (tab === "data" || tab === "table") showMainView();
       if (tab === "unplaced") showUnplacedView();
@@ -1115,13 +1444,13 @@
       if (tab === "bebas") showBebasView();
       if (tab === "mutasi") showMutasiView();
     }
-    
+
     function switchAdminTab(tab) {
       currentTab = tab;
       ["admin-accounts", "admin-sessions", "admin-settings"].forEach(id => {
-        const btn = document.getElementById('tab-' + id);
+        const btn = document.getElementById("tab-" + id);
         if (!btn) return;
-        if(id === tab) { btn.classList.add("tab-active"); btn.classList.remove("text-slate-500"); } 
+        if (id === tab) { btn.classList.add("tab-active"); btn.classList.remove("text-slate-500"); }
         else { btn.classList.remove("tab-active"); btn.classList.add("text-slate-500"); }
       });
       hideAllSections();
@@ -1132,9 +1461,9 @@
 
     function hideAllSections() {
       ["table-section", "bebas-section", "blok-section", "unplaced-section", "mutasi-section", "admin-accounts-section", "admin-sessions-section", "admin-settings-section", "stats-section", "charts-section", "action-bar"].forEach(id => {
-          const el = document.getElementById(id);
-          if (el) el.classList.add("hidden");
-        });
+        const el = document.getElementById(id);
+        if (el) el.classList.add("hidden");
+      });
     }
 
     function showMainView() {
@@ -1148,10 +1477,10 @@
 
     function showBebasView() { document.getElementById("bebas-section").classList.remove("hidden"); renderBebas(); }
     function showMutasiView() { document.getElementById("mutasi-section").classList.remove("hidden"); renderMutasi(); }
-    function showBlokView() { 
+    function showBlokView() {
       blokNavigation = { view: "blocks", currentBlock: null, currentRoom: null };
-      document.getElementById("blok-section").classList.remove("hidden"); 
-      renderBlok(); 
+      document.getElementById("blok-section").classList.remove("hidden");
+      renderBlok();
     }
     function showUnplacedView() { document.getElementById("unplaced-section").classList.remove("hidden"); renderUnplaced(); }
     function showAdminAccounts() { document.getElementById("admin-accounts-section").classList.remove("hidden"); renderUsersTable(); }
@@ -1160,174 +1489,182 @@
 
     /* RENDER CORE WBP LOGIC */
     function getActiveData() { return allData.filter(item => !item.is_free && !item.is_mutasi); }
-    function esc(val) { const d=document.createElement('div');d.innerText=val||'';return d.innerHTML; }
-    function showToast(msg, type='success') { alert((type==='error'?'ERROR: ':'')+msg); }
-    
+    function esc(val) { const d = document.createElement("div"); d.innerText = val || ""; return d.innerHTML; }
+    function showToast(msg, type = "success") { alert((type === "error" ? "ERROR: " : "") + msg); }
+
     function renderAll() {
-      autoCleanHistory();
+      if (!currentRole || !permissions[currentRole]) return;
       updateCharts();
       renderTable();
-      if(!document.getElementById('unplaced-section').classList.contains('hidden')) renderUnplaced();
-      if(!document.getElementById('blok-section').classList.contains('hidden')) renderBlok();
+      if (!document.getElementById("unplaced-section").classList.contains("hidden")) renderUnplaced();
+      if (!document.getElementById("blok-section").classList.contains("hidden")) renderBlok();
+      if (!document.getElementById("bebas-section").classList.contains("hidden")) renderBebas();
+      if (!document.getElementById("mutasi-section").classList.contains("hidden")) renderMutasi();
     }
 
-    // Canvas API Pie Chart Rendering
     function drawPieChart(canvasId, dataCounts, colors) {
-        const canvas = document.getElementById(canvasId);
-        if(!canvas) return;
-        const ctx = canvas.getContext('2d');
-        ctx.clearRect(0, 0, canvas.width, canvas.height);
-        
-        let total = 0;
-        for(let k in dataCounts) total += dataCounts[k];
-        
-        if(total === 0) {
-            ctx.fillStyle = '#f1f5f9';
-            ctx.beginPath();
-            ctx.arc(75, 75, 75, 0, 2 * Math.PI);
-            ctx.fill();
-            return;
-        }
+      const canvas = document.getElementById(canvasId);
+      if (!canvas) return;
+      const ctx = canvas.getContext("2d");
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-        let startAngle = -0.5 * Math.PI;
-        for(let k in dataCounts) {
-            const val = dataCounts[k];
-            if(val === 0) continue;
-            const sliceAngle = (val / total) * 2 * Math.PI;
-            ctx.fillStyle = colors[k] || '#ccc';
-            ctx.beginPath();
-            ctx.moveTo(75, 75);
-            ctx.arc(75, 75, 75, startAngle, startAngle + sliceAngle);
-            ctx.closePath();
-            ctx.fill();
-            startAngle += sliceAngle;
-        }
+      let total = 0;
+      for (let k in dataCounts) total += dataCounts[k];
+
+      if (total === 0) {
+        ctx.fillStyle = "#f1f5f9";
+        ctx.beginPath();
+        ctx.arc(75, 75, 75, 0, 2 * Math.PI);
+        ctx.fill();
+        return;
+      }
+
+      let startAngle = -0.5 * Math.PI;
+      for (let k in dataCounts) {
+        const val = dataCounts[k];
+        if (val === 0) continue;
+        const sliceAngle = (val / total) * 2 * Math.PI;
+        ctx.fillStyle = colors[k] || "#ccc";
+        ctx.beginPath();
+        ctx.moveTo(75, 75);
+        ctx.arc(75, 75, 75, startAngle, startAngle + sliceAngle);
+        ctx.closePath();
+        ctx.fill();
+        startAngle += sliceAngle;
+      }
     }
 
     function updateCharts() {
-        const active = getActiveData();
+      const active = getActiveData();
 
-        // Perkara
-        let cases = { 'Pidum': 0, 'Narkotika': 0, 'Tipikor': 0 };
-        active.forEach(d => { if(cases[d.caseType] !== undefined) cases[d.caseType]++; });
-        document.getElementById('legend-pidum-count').textContent = cases['Pidum'];
-        document.getElementById('legend-narko-count').textContent = cases['Narkotika'];
-        document.getElementById('legend-tipikor-count').textContent = cases['Tipikor'];
-        drawPieChart('pie-case', cases, { 'Pidum': '#0f172a', 'Narkotika': '#f59e0b', 'Tipikor': '#94a3b8' });
+      let cases = { "Pidum": 0, "Narkotika": 0, "Tipikor": 0 };
+      active.forEach(d => { if (cases[d.caseType] !== undefined) cases[d.caseType]++; });
+      document.getElementById("legend-pidum-count").textContent = cases["Pidum"];
+      document.getElementById("legend-narko-count").textContent = cases["Narkotika"];
+      document.getElementById("legend-tipikor-count").textContent = cases["Tipikor"];
+      drawPieChart("pie-case", cases, { "Pidum": "#0f172a", "Narkotika": "#f59e0b", "Tipikor": "#94a3b8" });
 
-        // Persebaran Blok
-        // HAPUSKAN DIAGRAM LINGKARAN PERSEBARAN BLOK HUNIAN KHUSUS PADA BAGIAN REGISTER
-        const blokSection = document.getElementById('blok-chart-section');
-        if (currentRole === 'register') {
-            blokSection.classList.add('hidden');
-        } else {
-            blokSection.classList.remove('hidden');
-            let bloks = { 'Blok A': 0, 'Blok B': 0, 'Blok C': 0, 'Blok D': 0, 'Strap Sel': 0 };
-            active.forEach(d => { if(d.blok && bloks[d.blok] !== undefined) bloks[d.blok]++; });
-            
-            const bColors = { 'Blok A': '#1e293b', 'Blok B': '#334155', 'Blok C': '#475569', 'Blok D': '#64748b', 'Strap Sel': '#f59e0b' };
-            drawPieChart('pie-blok', bloks, bColors);
-            
-            const bLegend = document.getElementById('blok-legend');
-            bLegend.innerHTML = '';
-            for(let k in bloks) {
-                bLegend.innerHTML += `<div class="flex items-center gap-2"><span class="w-3 h-3 rounded-full" style="background:${bColors[k]}"></span><span><strong>${bloks[k]}</strong> ${k}</span></div>`;
-            }
+      const blokSection = document.getElementById("blok-chart-section");
+      if (currentRole === "register") {
+        blokSection.classList.add("hidden");
+      } else {
+        blokSection.classList.remove("hidden");
+        let bloks = { "Blok A": 0, "Blok B": 0, "Blok C": 0, "Blok D": 0, "Strap Sel": 0 };
+        active.forEach(d => { if (d.blok && bloks[d.blok] !== undefined) bloks[d.blok]++; });
+
+        const bColors = { "Blok A": "#1e293b", "Blok B": "#334155", "Blok C": "#475569", "Blok D": "#64748b", "Strap Sel": "#f59e0b" };
+        drawPieChart("pie-blok", bloks, bColors);
+
+        const bLegend = document.getElementById("blok-legend");
+        bLegend.innerHTML = "";
+        for (let k in bloks) {
+          bLegend.innerHTML += `<div class="flex items-center gap-2"><span class="w-3 h-3 rounded-full" style="background:${bColors[k]}"></span><span><strong>${bloks[k]}</strong> ${k}</span></div>`;
         }
+      }
     }
 
     function renderTable() {
+      if (!currentRole || !permissions[currentRole]) return;
       const active = getActiveData();
-      const s = document.getElementById('search-input').value.toLowerCase();
-      const fc = document.getElementById('filter-case').value;
-      const fs = document.getElementById('filter-status').value;
-      const fb = document.getElementById('filter-block').value;
+      const s = document.getElementById("search-input").value.toLowerCase();
+      const fc = document.getElementById("filter-case").value;
+      const fs = document.getElementById("filter-status").value;
+      const fb = document.getElementById("filter-block").value;
 
-      document.getElementById('stat-total-num').innerText = active.length;
-      document.getElementById('stat-napi-num').innerText = active.filter(d => d.statusType === 'Narapidana').length;
-      document.getElementById('stat-tahanan-num').innerText = active.filter(d => d.statusType === 'Tahanan').length;
-      document.getElementById('record-count').innerText = active.length + " WBP";
+      document.getElementById("stat-total-num").innerText = active.length;
+      document.getElementById("stat-napi-num").innerText = active.filter(d => d.statusType === "Narapidana").length;
+      document.getElementById("stat-tahanan-num").innerText = active.filter(d => d.statusType === "Tahanan").length;
+      document.getElementById("record-count").innerText = active.length + " WBP";
 
       let filtered = active.filter(d => {
-       const mSearch = d.name.toLowerCase().includes(s);
-       const mCase = !fc || d.caseType === fc;
-       const mStatus = !fs || d.statusType === fs;
-       const mBlock = !fb || d.blok === fb;
-       return mSearch && mCase && mStatus && mBlock;
+        const mSearch = (d.name || "").toLowerCase().includes(s);
+        const mCase = !fc || d.caseType === fc;
+        const mStatus = !fs || d.statusType === fs;
+        const mBlock = !fb || d.blok === fb;
+        return mSearch && mCase && mStatus && mBlock;
       });
 
-      const tbody = document.getElementById('data-tbody');
-      tbody.innerHTML = '';
+      const tbody = document.getElementById("data-tbody");
+      tbody.innerHTML = "";
       if (filtered.length === 0) {
-       document.getElementById('empty-msg').classList.remove('hidden');
+        document.getElementById("empty-msg").classList.remove("hidden");
       } else {
-       document.getElementById('empty-msg').classList.add('hidden');
-       filtered.forEach((d, idx) => {
-        const placeStatus = d.blok ? `<span class="bg-amber-100 text-amber-800 px-2 py-0.5 rounded font-bold text-[11px]">${esc(d.blok)}</span>` : '<span class="text-slate-400 italic text-xs">Belum ditempatkan</span>';
-        const roomStatus = d.room ? esc(d.room) : '-';
+        document.getElementById("empty-msg").classList.add("hidden");
+        filtered.forEach((d, idx) => {
+          const placeStatus = d.blok ? `<span class="bg-amber-100 text-amber-800 px-2 py-0.5 rounded font-bold text-[11px]">${esc(d.blok)}</span>` : '<span class="text-slate-400 italic text-xs">Belum ditempatkan</span>';
+          const roomStatus = d.room ? esc(d.room) : "-";
 
-        let btnPlace = '', btnDel = '', btnBebas = '', btnMutasi = '', btnChangeStatus = '';
-        if (permissions[currentRole].editPlace) {
-         btnPlace = `<button type="button" onclick="openPlacement('${d.id}')" class="px-2.5 py-1.5 bg-slate-100 hover:bg-amber-500 hover:text-white rounded-lg transition font-medium text-slate-700" title="Tempatkan / Pindah Kamar"><i data-lucide="map-pin" style="width:14px;height:14px"></i></button>`;
-        }
-        if (permissions[currentRole].delete) {
-         btnDel = `<button type="button" onclick="openDelete('${d.id}')" class="px-2.5 py-1.5 bg-slate-100 hover:bg-red-600 hover:text-white rounded-lg transition font-medium text-slate-700" title="Hapus"><i data-lucide="trash-2" style="width:14px;height:14px"></i></button>`;
-        }
-        if (permissions[currentRole].bebas) {
-         btnBebas = `<button type="button" onclick="openBebas('${d.id}')" class="px-2.5 py-1.5 bg-slate-100 hover:bg-emerald-600 hover:text-white rounded-lg transition font-medium text-slate-700" title="Pembebasan"><i data-lucide="user-minus" style="width:14px;height:14px"></i></button>`;
-        }
-        if (permissions[currentRole].mutasi) {
-          btnMutasi = `<button type="button" onclick="openMutasi('${d.id}')" class="px-2.5 py-1.5 bg-slate-100 hover:bg-blue-600 hover:text-white rounded-lg transition font-medium text-slate-700" title="Mutasi"><i data-lucide="refresh-cw" style="width:14px;height:14px"></i></button>`;
-        }
-        // TAMBAHAN: Tombol Ubah Status (Tahanan menjadi Narapidana)
-        if (permissions[currentRole].changeStatus && d.statusType === 'Tahanan') {
-          btnChangeStatus = `<button type="button" onclick="ubahStatusNapi('${d.id}')" class="px-2.5 py-1.5 bg-slate-100 hover:bg-indigo-600 hover:text-white rounded-lg transition font-medium text-slate-700" title="Ubah menjadi Narapidana"><i data-lucide="arrow-up-circle" style="width:14px;height:14px"></i></button>`;
-        }
+          let btnPlace = "", btnDel = "", btnBebas = "", btnMutasi = "", btnChangeStatus = "";
+          if (permissions[currentRole].editPlace) {
+            btnPlace = `<button type="button" onclick="openPlacement('${d.id}')" class="px-2.5 py-1.5 bg-slate-100 hover:bg-amber-500 hover:text-white rounded-lg transition font-medium text-slate-700" title="Tempatkan / Pindah Kamar"><i data-lucide="map-pin" style="width:14px;height:14px"></i></button>`;
+          }
+          if (permissions[currentRole].delete) {
+            btnDel = `<button type="button" onclick="openDelete('${d.id}')" class="px-2.5 py-1.5 bg-slate-100 hover:bg-red-600 hover:text-white rounded-lg transition font-medium text-slate-700" title="Hapus"><i data-lucide="trash-2" style="width:14px;height:14px"></i></button>`;
+          }
+          if (permissions[currentRole].bebas) {
+            btnBebas = `<button type="button" onclick="openBebas('${d.id}')" class="px-2.5 py-1.5 bg-slate-100 hover:bg-emerald-600 hover:text-white rounded-lg transition font-medium text-slate-700" title="Pembebasan"><i data-lucide="user-minus" style="width:14px;height:14px"></i></button>`;
+          }
+          if (permissions[currentRole].mutasi) {
+            btnMutasi = `<button type="button" onclick="openMutasi('${d.id}')" class="px-2.5 py-1.5 bg-slate-100 hover:bg-blue-600 hover:text-white rounded-lg transition font-medium text-slate-700" title="Mutasi"><i data-lucide="refresh-cw" style="width:14px;height:14px"></i></button>`;
+          }
+          if (permissions[currentRole].changeStatus && d.statusType === "Tahanan") {
+            btnChangeStatus = `<button type="button" onclick="ubahStatusNapi('${d.id}')" class="px-2.5 py-1.5 bg-slate-100 hover:bg-indigo-600 hover:text-white rounded-lg transition font-medium text-slate-700" title="Ubah menjadi Narapidana"><i data-lucide="arrow-up-circle" style="width:14px;height:14px"></i></button>`;
+          }
 
-        const tr = document.createElement('tr');
-        tr.className = "hover:bg-slate-50 transition border-b border-slate-100";
-        tr.innerHTML = `
-         <td class="px-4 py-3 whitespace-nowrap text-slate-500">${idx + 1}</td>
-         <td class="px-4 py-3 font-semibold text-slate-900">${esc(d.name)}</td>
-         <td class="px-4 py-3"><span class="bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg text-[11px] font-bold">${esc(d.statusType)}</span></td>
-         <td class="px-4 py-3"><span class="border border-slate-200 text-slate-600 px-2.5 py-1 rounded-lg text-[11px] font-bold">${esc(d.caseType)}</span></td>
-         <td class="px-4 py-3 col-block">${placeStatus}</td>
-         <td class="px-4 py-3 col-room font-medium text-slate-700">${roomStatus}</td>
-         <td class="px-4 py-3 col-aksi"><div class="flex items-center gap-1.5">${btnPlace}${btnBebas}${btnMutasi}${btnChangeStatus}${btnDel}</div></td>
-        `;
-        tbody.appendChild(tr);
-       });
-       lucide.createIcons();
+          const tr = document.createElement("tr");
+          tr.className = "hover:bg-slate-50 transition border-b border-slate-100";
+          tr.innerHTML = `
+           <td class="px-4 py-3 whitespace-nowrap text-slate-500">${idx + 1}</td>
+           <td class="px-4 py-3 font-semibold text-slate-900">${esc(d.name)}</td>
+           <td class="px-4 py-3"><span class="bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg text-[11px] font-bold">${esc(d.statusType)}</span></td>
+           <td class="px-4 py-3"><span class="border border-slate-200 text-slate-600 px-2.5 py-1 rounded-lg text-[11px] font-bold">${esc(d.caseType)}</span></td>
+           <td class="px-4 py-3 col-block">${placeStatus}</td>
+           <td class="px-4 py-3 col-room font-medium text-slate-700">${roomStatus}</td>
+           <td class="px-4 py-3 col-aksi"><div class="flex items-center gap-1.5">${btnPlace}${btnBebas}${btnMutasi}${btnChangeStatus}${btnDel}</div></td>
+          `;
+          tbody.appendChild(tr);
+        });
+        lucide.createIcons();
       }
     }
 
     function toggleForm() {
-     const section = document.getElementById('add-form-section');
-     section.classList.toggle('hidden');
+      const section = document.getElementById("add-form-section");
+      section.classList.toggle("hidden");
     }
-    document.getElementById('search-input').addEventListener('input', renderTable);
-    document.getElementById('filter-case').addEventListener('change', renderTable);
-    document.getElementById('filter-status').addEventListener('change', renderTable);
-    document.getElementById('filter-block').addEventListener('change', renderTable);
-    
-    function toggleNotifications() {
-      const panel = document.getElementById('notification-panel');
-      panel.classList.toggle('hidden');
-      if (!panel.classList.contains('hidden')) {
-        let changed = false;
-        notificationsData.forEach(n => {
-          if (!n.isRead) { n.isRead = true; changed = true; }
-        });
-        if (changed) saveNotifications();
+    document.getElementById("search-input").addEventListener("input", renderTable);
+    document.getElementById("filter-case").addEventListener("change", renderTable);
+    document.getElementById("filter-status").addEventListener("change", renderTable);
+    document.getElementById("filter-block").addEventListener("change", renderTable);
+
+    async function toggleNotifications() {
+      const panel = document.getElementById("notification-panel");
+      panel.classList.toggle("hidden");
+      if (!panel.classList.contains("hidden")) {
+        const unread = notificationsData.filter(n => !n.isRead);
+        if (unread.length > 0) {
+          try {
+            const chunkSize = 400;
+            for (let i = 0; i < unread.length; i += chunkSize) {
+              const batch = writeBatch(db);
+              unread.slice(i, i + chunkSize).forEach(n => {
+                batch.update(doc(db, COL_NOTIFS, n.id), { isRead: true });
+              });
+              await batch.commit();
+            }
+          } catch (err) {
+            console.warn("Gagal menandai notifikasi sudah dibaca:", err);
+          }
+        }
         renderNotifications();
       }
     }
-    function closeNotifications() { document.getElementById('notification-panel').classList.add('hidden'); }
+    function closeNotifications() { document.getElementById("notification-panel").classList.add("hidden"); }
     function setNotificationFilter(f) {
       notificationFilter = f;
-      ['all', 'new', 'mutasi'].forEach(id => {
-        const btn = document.getElementById('notif-filter-' + id);
-        if(id === f) { btn.classList.add("border-amber-500", "text-amber-600"); btn.classList.remove("border-transparent", "text-slate-500"); }
+      ["all", "new", "mutasi"].forEach(id => {
+        const btn = document.getElementById("notif-filter-" + id);
+        if (id === f) { btn.classList.add("border-amber-500", "text-amber-600"); btn.classList.remove("border-transparent", "text-slate-500"); }
         else { btn.classList.remove("border-amber-500", "text-amber-600"); btn.classList.add("border-transparent", "text-slate-500"); }
       });
       renderNotifications();
@@ -1335,103 +1672,120 @@
 
     // Modal Akun
     function openUserModal(id = null) {
-      const modal = document.getElementById('user-modal');
-      const form = document.getElementById('user-form');
+      const modal = document.getElementById("user-modal");
+      const form = document.getElementById("user-form");
       form.reset();
-      if(id) {
+      if (id) {
         const u = usersData.find(x => x.id === id);
-        if(u) {
-          document.getElementById('user-id').value = u.id;
-          document.getElementById('user-username').value = u.username;
-          document.getElementById('user-password').value = u.password;
-          document.getElementById('user-role').value = u.role;
-          document.getElementById('user-modal-title').textContent = "Edit Akun";
+        if (u) {
+          document.getElementById("user-id").value = u.id;
+          document.getElementById("user-username").value = u.username;
+          document.getElementById("user-password").value = u.password;
+          document.getElementById("user-role").value = u.role;
+          document.getElementById("user-modal-title").textContent = "Edit Akun";
         }
       } else {
-        document.getElementById('user-id').value = '';
-        document.getElementById('user-modal-title').textContent = "Buat Akun";
+        document.getElementById("user-id").value = "";
+        document.getElementById("user-modal-title").textContent = "Buat Akun";
       }
-      modal.classList.remove('hidden');
+      modal.classList.remove("hidden");
     }
-    function closeUserModal() { document.getElementById('user-modal').classList.add('hidden'); }
-    
-    // Simpan Akun (Menolak duplicate)
-    window.saveUser = function(e) {
-      e.preventDefault();
-      const id = document.getElementById('user-id').value;
-      const un = document.getElementById('user-username').value.trim();
-      const pw = document.getElementById('user-password').value;
-      const rl = document.getElementById('user-role').value;
-      
-      const duplicate = usersData.find(x => x.username.toLowerCase() === un.toLowerCase() && x.id !== id);
-      if(duplicate) return showToast("Username sudah digunakan!", "error");
+    function closeUserModal() { document.getElementById("user-modal").classList.add("hidden"); }
 
-      if(id) {
-        const i = usersData.findIndex(x => x.id === id);
-        if(i > -1) { usersData[i].username = un; usersData[i].password = pw; usersData[i].role = rl; }
-      } else {
-        usersData.push({ id: 'u_'+Date.now(), username: un, password: pw, role: rl });
+    // Simpan Akun ke Firebase per dokumen
+    window.saveUser = async function(e) {
+      e.preventDefault();
+      const id = document.getElementById("user-id").value;
+      const un = document.getElementById("user-username").value.trim();
+      const pw = document.getElementById("user-password").value;
+      const rl = document.getElementById("user-role").value;
+
+      const duplicate = usersData.find(x => (x.username || "").toLowerCase() === un.toLowerCase() && x.id !== id);
+      if (duplicate) return showToast("Username sudah digunakan!", "error");
+
+      try {
+        if (id) {
+          await updateDoc(doc(db, COL_USERS, id), {
+            username: un,
+            password: pw,
+            role: rl,
+            updatedAt: Date.now()
+          });
+        } else {
+          const newId = generateUniqueId("u");
+          await setDoc(doc(db, COL_USERS, newId), {
+            id: newId,
+            username: un,
+            password: pw,
+            role: rl,
+            createdAt: Date.now(),
+            updatedAt: Date.now()
+          });
+        }
+        closeUserModal();
+        showToast("Akun berhasil disimpan permanen ke Firebase");
+      } catch (err) {
+        handleFirebaseError("akun", err);
       }
-      saveUsersToStorage();
-      closeUserModal();
-      renderUsersTable();
-      showToast("Akun berhasil disimpan");
-    }
+    };
 
     function renderUsersTable() {
-      const tbody = document.getElementById('users-tbody');
-      tbody.innerHTML = '';
+      const tbody = document.getElementById("users-tbody");
+      tbody.innerHTML = "";
       usersData.forEach(u => {
         const btnEdit = `<button onclick="openUserModal('${u.id}')" class="px-2 py-1 bg-slate-100 text-slate-700 rounded hover:bg-amber-500 hover:text-white transition">Edit</button>`;
         let btnDel = `<button onclick="deleteUser('${u.id}')" class="px-2 py-1 bg-slate-100 text-slate-700 rounded hover:bg-red-600 hover:text-white transition">Hapus</button>`;
-        if(u.id === 'u1') btnDel = ''; // prevent delete root admin
-        
-        const tr = document.createElement('tr');
+        if (u.id === "u1") btnDel = "";
+
+        const tr = document.createElement("tr");
         tr.innerHTML = `
           <td class="px-4 py-2 font-medium">${esc(u.username)}</td>
-          <td class="px-4 py-2 font-mono text-slate-600">${esc(u.password)}</td> <!-- PENAMPILAN PASSWORD TERBUKA -->
-          <td class="px-4 py-2"><span class="bg-amber-100 text-amber-800 px-2 py-0.5 rounded text-xs font-bold">${roleLabels[u.role]||u.role}</span></td>
+          <td class="px-4 py-2 font-mono text-slate-600">${esc(u.password)}</td>
+          <td class="px-4 py-2"><span class="bg-amber-100 text-amber-800 px-2 py-0.5 rounded text-xs font-bold">${roleLabels[u.role] || u.role}</span></td>
           <td class="px-4 py-2 flex gap-2">${btnEdit}${btnDel}</td>
         `;
         tbody.appendChild(tr);
       });
     }
 
-    window.deleteUser = function(id) {
-      if(confirm("Hapus akun ini?")) {
-        usersData = usersData.filter(x => x.id !== id);
-        saveUsersToStorage();
-        renderUsersTable();
-        showToast("Akun dihapus");
-      }
-    }
-    
-    // PERBAIKAN: Fungsi tambahan menghapus semua Sesi Login
-    window.clearAllSessions = function() {
-      if(confirm("Yakin ingin menghapus seluruh riwayat sesi login?")) {
-        // Menyisakan akun yang sedang login saat ini agar tidak error, selebihnya dihapus
-        if (activeUser) {
-          sessionsData = [{ username: activeUser.username, role: activeUser.role, loginAt: new Date().toISOString(), status: 'Online' }];
-        } else {
-          sessionsData = [];
+    window.deleteUser = async function(id) {
+      if (confirm("Hapus akun ini?")) {
+        try {
+          await deleteDoc(doc(db, COL_USERS, id));
+          showToast("Akun dihapus");
+        } catch (err) {
+          handleFirebaseError("hapus akun", err);
         }
-        saveSessionsToStorage();
-        renderSessionsTable();
-        showToast("Semua riwayat sesi berhasil dihapus");
+      }
+    };
+
+    window.clearAllSessions = async function() {
+      if (confirm("Yakin ingin menghapus seluruh riwayat sesi login?")) {
+        try {
+          const snap = await getDocs(collection(db, COL_SESSIONS));
+          const activeSessId = activeUser ? makeSafeDocId("sess", activeUser.username) : null;
+          const idsToDelete = snap.docs
+            .map(d => d.id)
+            .filter(id => id !== activeSessId);
+          await deleteDocsInBatches(COL_SESSIONS, idsToDelete);
+          showToast("Semua riwayat sesi berhasil dihapus");
+        } catch (err) {
+          handleFirebaseError("hapus sesi", err);
+        }
       }
     };
 
     function renderSessionsTable() {
-      const tbody = document.getElementById('sessions-tbody');
-      tbody.innerHTML = '';
+      const tbody = document.getElementById("sessions-tbody");
+      tbody.innerHTML = "";
       sessionsData.forEach(s => {
         const dt = new Date(s.loginAt);
-        const st = s.status === 'Online' ? `<span class="text-emerald-600 font-bold"><span class="inline-block w-2 h-2 rounded-full bg-emerald-500 mr-1"></span>Online</span>` : `<span class="text-slate-500">Offline</span>`;
-        const tr = document.createElement('tr');
+        const st = s.status === "Online" ? `<span class="text-emerald-600 font-bold"><span class="inline-block w-2 h-2 rounded-full bg-emerald-500 mr-1"></span>Online</span>` : `<span class="text-slate-500">Offline</span>`;
+        const tr = document.createElement("tr");
         tr.innerHTML = `
           <td class="px-4 py-2 font-medium">${esc(s.username)}</td>
-          <td class="px-4 py-2 text-xs">${roleLabels[s.role]||s.role}</td>
-          <td class="px-4 py-2 text-xs">${dt.toLocaleString('id-ID')}</td>
+          <td class="px-4 py-2 text-xs">${roleLabels[s.role] || s.role}</td>
+          <td class="px-4 py-2 text-xs">${dt.toLocaleString("id-ID")}</td>
           <td class="px-4 py-2 text-xs">${st}</td>
         `;
         tbody.appendChild(tr);
@@ -1440,281 +1794,328 @@
 
     // Modal Konfirmasi Global
     function openConfirm(title, text, confirmCallback) {
-        document.getElementById('confirm-title').textContent = title;
-        document.getElementById('confirm-text').textContent = text;
-        const btnOk = document.getElementById('confirm-ok');
-        btnOk.onclick = () => {
-            confirmCallback();
-            closeConfirm();
-        };
-        document.getElementById('confirm-modal').classList.remove('hidden');
+      document.getElementById("confirm-title").textContent = title;
+      document.getElementById("confirm-text").textContent = text;
+      const btnOk = document.getElementById("confirm-ok");
+      btnOk.onclick = async () => {
+        btnOk.disabled = true;
+        try {
+          await confirmCallback();
+        } finally {
+          btnOk.disabled = false;
+          closeConfirm();
+        }
+      };
+      document.getElementById("confirm-modal").classList.remove("hidden");
     }
-    function closeConfirm() { document.getElementById('confirm-modal').classList.add('hidden'); }
+    function closeConfirm() { document.getElementById("confirm-modal").classList.add("hidden"); }
 
     // Hapus WBP
     window.openDelete = function(id) {
-        openConfirm("Hapus WBP", "Semua data WBP ini akan terhapus permanen. Lanjutkan?", () => {
-            allData = allData.filter(d => d.id !== id);
-            saveData();
-            renderAll();
-            showToast("Data WBP dihapus");
-        });
-    }
+      openConfirm("Hapus WBP", "Semua data WBP ini akan terhapus permanen. Lanjutkan?", async () => {
+        try {
+          await deleteDoc(doc(db, COL_WBP, id));
+          showToast("Data WBP dihapus");
+        } catch (err) {
+          handleFirebaseError("hapus WBP", err);
+        }
+      });
+    };
 
     // Bebas WBP
     window.openBebas = function(id) {
-        bebasTarget = id;
-        document.getElementById('bebas-wbp-id').value = id;
-        document.getElementById('bebas-modal').classList.remove('hidden');
-    }
-    function closeBebasModal() { document.getElementById('bebas-modal').classList.add('hidden'); bebasTarget = null; }
-    
-    window.saveBebas = function(e) {
-        e.preventDefault();
-        const jenis = document.getElementById('bebas-jenis').value;
-        const dt = allData.find(d => d.id === bebasTarget);
-        if(dt) {
-            dt.is_free = true;
-            dt.bebas_type = jenis;
-            dt.bebas_date = new Date().toISOString();
-            dt.blok = '';
-            dt.room = '';
-            saveData();
-            addNotification('Pembebasan WBP', `${dt.name} dibebaskan (${jenis}).`, 'mutasi');
-            renderAll();
-            if(!document.getElementById("bebas-section").classList.contains("hidden")) renderBebas();
-            showToast("WBP berhasil dibebaskan");
-            closeBebasModal();
+      bebasTarget = id;
+      document.getElementById("bebas-wbp-id").value = id;
+      document.getElementById("bebas-modal").classList.remove("hidden");
+    };
+    function closeBebasModal() { document.getElementById("bebas-modal").classList.add("hidden"); bebasTarget = null; }
+
+    window.saveBebas = async function(e) {
+      e.preventDefault();
+      const targetId = bebasTarget || document.getElementById("bebas-wbp-id").value;
+      const jenis = document.getElementById("bebas-jenis").value;
+      const dt = allData.find(d => d.id === targetId);
+      if (dt) {
+        try {
+          await updateDoc(doc(db, COL_WBP, targetId), {
+            is_free: true,
+            bebas_type: jenis,
+            bebas_date: new Date().toISOString(),
+            blok: "",
+            room: "",
+            updatedAt: Date.now()
+          });
+          await addNotification("Pembebasan WBP", `${dt.name} dibebaskan (${jenis}).`, "mutasi");
+          showToast("WBP berhasil dibebaskan");
+          closeBebasModal();
+        } catch (err) {
+          handleFirebaseError("pembebasan WBP", err);
         }
-    }
+      }
+    };
 
     // Mutasi WBP
     window.openMutasi = function(id) {
-        mutasiTarget = id;
-        document.getElementById('mutasi-wbp-id').value = id;
-        document.getElementById('mutasi-modal').classList.remove('hidden');
-    }
-    function closeMutasiModal() { document.getElementById('mutasi-modal').classList.add('hidden'); mutasiTarget = null; }
-    
-    window.saveMutasi = function(e) {
-        e.preventDefault();
-        const tujuan = document.getElementById('mutasi-tujuan').value.trim();
-        const dt = allData.find(d => d.id === mutasiTarget);
-        if(dt) {
-            dt.is_mutasi = true;
-            dt.mutasi_tujuan = tujuan;
-            dt.mutasi_date = new Date().toISOString();
-            dt.blok = '';
-            dt.room = '';
-            saveData();
-            addNotification('Mutasi WBP', `${dt.name} dimutasi ke ${tujuan}.`, 'mutasi');
-            renderAll();
-            if(!document.getElementById("mutasi-section").classList.contains("hidden")) renderMutasi();
-            showToast("WBP berhasil dimutasi");
-            closeMutasiModal();
+      mutasiTarget = id;
+      document.getElementById("mutasi-wbp-id").value = id;
+      document.getElementById("mutasi-tujuan").value = "";
+      document.getElementById("mutasi-modal").classList.remove("hidden");
+    };
+    function closeMutasiModal() { document.getElementById("mutasi-modal").classList.add("hidden"); mutasiTarget = null; }
+
+    window.saveMutasi = async function(e) {
+      e.preventDefault();
+      const targetId = mutasiTarget || document.getElementById("mutasi-wbp-id").value;
+      const tujuan = document.getElementById("mutasi-tujuan").value.trim();
+      const dt = allData.find(d => d.id === targetId);
+      if (dt) {
+        try {
+          await updateDoc(doc(db, COL_WBP, targetId), {
+            is_mutasi: true,
+            mutasi_tujuan: tujuan,
+            mutasi_date: new Date().toISOString(),
+            blok: "",
+            room: "",
+            updatedAt: Date.now()
+          });
+          await addNotification("Mutasi WBP", `${dt.name} dimutasi ke ${tujuan}.`, "mutasi");
+          showToast("WBP berhasil dimutasi");
+          closeMutasiModal();
+        } catch (err) {
+          handleFirebaseError("mutasi WBP", err);
         }
-    }
+      }
+    };
 
     // Ubah Status Tahanan -> Narapidana
     window.ubahStatusNapi = function(id) {
-        openConfirm("Ubah Status WBP", "Apakah Anda yakin ingin mengubah status WBP ini dari Tahanan menjadi Narapidana?", () => {
-            const dt = allData.find(d => d.id === id);
-            if(dt) {
-                dt.statusType = 'Narapidana';
-                saveData();
-                addNotification('Perubahan Status', `${dt.name} kini berstatus Narapidana.`, 'mutasi');
-                renderAll();
-                showToast("Status WBP berhasil diubah menjadi Narapidana");
-            }
-        });
-    }
+      openConfirm("Ubah Status WBP", "Apakah Anda yakin ingin mengubah status WBP ini dari Tahanan menjadi Narapidana?", async () => {
+        const dt = allData.find(d => d.id === id);
+        if (dt) {
+          try {
+            await updateDoc(doc(db, COL_WBP, id), {
+              statusType: "Narapidana",
+              updatedAt: Date.now()
+            });
+            await addNotification("Perubahan Status", `${dt.name} kini berstatus Narapidana.`, "mutasi");
+            showToast("Status WBP berhasil diubah menjadi Narapidana");
+          } catch (err) {
+            handleFirebaseError("ubah status WBP", err);
+          }
+        }
+      });
+    };
 
-    // Bersihkan Riwayat Otomatis Manual (Tombol Penghapus)
+    // Bersihkan Riwayat Otomatis Manual (Hanya menghapus dokumen bebas & mutasi)
     window.openCleanup = function() {
-        openConfirm("Bersihkan Riwayat", "Semua riwayat Bebas dan Mutasi akan dihapus sekarang. Lanjutkan?", () => {
-            allData = allData.filter(d => !d.is_free && !d.is_mutasi);
-            saveData();
-            renderAll();
-            if(!document.getElementById("bebas-section").classList.contains("hidden")) renderBebas();
-            if(!document.getElementById("mutasi-section").classList.contains("hidden")) renderMutasi();
-            showToast("Semua riwayat bebas & mutasi telah dibersihkan");
-        });
-    }
+      openConfirm("Bersihkan Riwayat", "Semua riwayat Bebas dan Mutasi akan dihapus sekarang. Lanjutkan?", async () => {
+        try {
+          const idsToDelete = allData
+            .filter(d => d.is_free || d.is_mutasi)
+            .map(d => d.id);
+          await deleteDocsInBatches(COL_WBP, idsToDelete);
+          showToast("Semua riwayat bebas & mutasi telah dibersihkan");
+        } catch (err) {
+          handleFirebaseError("bersihkan riwayat", err);
+        }
+      });
+    };
 
     // Update Own Credentials (Admin)
-    window.updateMyCredentials = function(e) {
-        e.preventDefault();
-        const un = document.getElementById('my-new-username').value.trim();
-        const pw = document.getElementById('my-new-password').value;
-        if(activeUser && activeUser.role === 'admin') {
-            const id = activeUser.id;
-            const duplicate = usersData.find(x => x.username.toLowerCase() === un.toLowerCase() && x.id !== id);
-            if(duplicate) return showToast("Username sudah digunakan!", "error");
-            
-            const i = usersData.findIndex(x => x.id === id);
-            if(i > -1) { 
-                usersData[i].username = un; 
-                usersData[i].password = pw; 
-                activeUser.username = un;
-                activeUser.password = pw;
-                saveUsersToStorage();
-                showToast("Kredensial berhasil diperbarui", "success");
-            }
+    window.updateMyCredentials = async function(e) {
+      e.preventDefault();
+      const un = document.getElementById("my-new-username").value.trim();
+      const pw = document.getElementById("my-new-password").value;
+      if (activeUser && activeUser.role === "admin") {
+        const id = activeUser.id;
+        const oldUsername = activeUser.username;
+        const duplicate = usersData.find(x => (x.username || "").toLowerCase() === un.toLowerCase() && x.id !== id);
+        if (duplicate) return showToast("Username sudah digunakan!", "error");
+
+        try {
+          await updateDoc(doc(db, COL_USERS, id), {
+            username: un,
+            password: pw,
+            updatedAt: Date.now()
+          });
+          if (oldUsername !== un) {
+            const oldSessId = makeSafeDocId("sess", oldUsername);
+            const newSessId = makeSafeDocId("sess", un);
+            await setDoc(doc(db, COL_SESSIONS, newSessId), {
+              username: un,
+              role: activeUser.role,
+              loginAt: new Date().toISOString(),
+              status: "Online",
+              updatedAt: Date.now()
+            });
+            await deleteDoc(doc(db, COL_SESSIONS, oldSessId)).catch(() => {});
+          }
+          activeUser.username = un;
+          activeUser.password = pw;
+          showToast("Kredensial berhasil diperbarui permanen", "success");
+        } catch (err) {
+          handleFirebaseError("kredensial admin", err);
         }
-    }
+      }
+    };
 
     /* VIEW BLOK & PENEMPATAN */
     const roomsConf = {
-      'Blok A': ['Kamar 1', 'Kamar 2', 'Kamar 3', 'Kamar 4', 'Kamar 5', 'Kamar 6', 'Kamar 7', 'Kamar 8', 'Kamar 9', 'Kamar 10', 'Kamar 11', 'Kamar 12', 'Kamar 13', 'Kamar 14'],
-      'Blok B': ['Kamar 1', 'Kamar 2', 'Kamar 3', 'Kamar 4', 'Kamar 5', 'Kamar 6'],
-      'Blok C': ['Kamar 1', 'Kamar 2', 'Kamar 3', 'Kamar 4', 'Kamar 5', 'Kamar 6', 'Kamar 7', 'Kamar 8', 'Kamar 9', 'Kamar 10', 'Kamar 11', 'Kamar 12', 'Kamar 13', 'Kamar 14'],
-      'Blok D': ['Kamar 1', 'Kamar 2', 'Kamar 3', 'Kamar 4'],
-      'Strap Sel': ['Kamar 1', 'Kamar 2', 'Kamar 3']
+      "Blok A": ["Kamar 1", "Kamar 2", "Kamar 3", "Kamar 4", "Kamar 5", "Kamar 6", "Kamar 7", "Kamar 8", "Kamar 9", "Kamar 10", "Kamar 11", "Kamar 12", "Kamar 13", "Kamar 14"],
+      "Blok B": ["Kamar 1", "Kamar 2", "Kamar 3", "Kamar 4", "Kamar 5", "Kamar 6"],
+      "Blok C": ["Kamar 1", "Kamar 2", "Kamar 3", "Kamar 4", "Kamar 5", "Kamar 6", "Kamar 7", "Kamar 8", "Kamar 9", "Kamar 10", "Kamar 11", "Kamar 12", "Kamar 13", "Kamar 14"],
+      "Blok D": ["Kamar 1", "Kamar 2", "Kamar 3", "Kamar 4"],
+      "Strap Sel": ["Kamar 1", "Kamar 2", "Kamar 3"]
     };
 
     window.updateRoomOptions = function() {
-      const b = document.getElementById('place-blok').value;
-      const roomSel = document.getElementById('place-room');
+      const b = document.getElementById("place-blok").value;
+      const roomSel = document.getElementById("place-room");
       roomSel.innerHTML = '<option value="">Pilih Kamar...</option>';
       if (roomsConf[b]) {
         roomsConf[b].forEach(r => {
           roomSel.innerHTML += `<option value="${r}">${r}</option>`;
         });
       }
-    }
+    };
 
     window.openPlacement = function(id) {
       const d = allData.find(x => x.id === id);
-      if(!d) return;
-      document.getElementById('place-wbp-id').value = d.id;
-      document.getElementById('place-blok').value = d.blok || '';
+      if (!d) return;
+      document.getElementById("place-wbp-id").value = d.id;
+      document.getElementById("place-blok").value = d.blok || "";
       updateRoomOptions();
-      document.getElementById('place-room').value = d.room || '';
-      document.getElementById('placement-modal').classList.remove('hidden');
-    }
+      document.getElementById("place-room").value = d.room || "";
+      document.getElementById("placement-modal").classList.remove("hidden");
+    };
 
     window.closePlacementModal = function() {
-      document.getElementById('placement-modal').classList.add('hidden');
-    }
+      document.getElementById("placement-modal").classList.add("hidden");
+    };
 
-    window.savePlacement = function(e) {
+    window.savePlacement = async function(e) {
       e.preventDefault();
-      const id = document.getElementById('place-wbp-id').value;
-      const b = document.getElementById('place-blok').value;
-      const r = document.getElementById('place-room').value;
-      const d = allData.find(x => x.id === id);
-      if(d) {
-        d.blok = b;
-        d.room = r;
-        saveData();
-        renderAll();
-        if(!document.getElementById("unplaced-section").classList.contains("hidden")) renderUnplaced();
-        closePlacementModal();
-        showToast("Penempatan berhasil disimpan");
+      const id = document.getElementById("place-wbp-id").value;
+      const b = document.getElementById("place-blok").value;
+      const r = document.getElementById("place-room").value;
+      if (id) {
+        try {
+          await updateDoc(doc(db, COL_WBP, id), {
+            blok: b,
+            room: r,
+            updatedAt: Date.now()
+          });
+          closePlacementModal();
+          showToast("Penempatan berhasil disimpan permanen");
+        } catch (err) {
+          handleFirebaseError("penempatan WBP", err);
+        }
+      }
+    };
+
+    function renderUnplaced() {
+      if (!currentRole || !permissions[currentRole]) return;
+      const unplaced = getActiveData().filter(d => !d.blok);
+      const tbody = document.getElementById("unplaced-tbody");
+      tbody.innerHTML = "";
+      if (unplaced.length === 0) {
+        document.getElementById("unplaced-empty").classList.remove("hidden");
+      } else {
+        document.getElementById("unplaced-empty").classList.add("hidden");
+        unplaced.forEach((d, idx) => {
+          let btnPlace = "";
+          if (permissions[currentRole].editPlace) {
+            btnPlace = `<button onclick="openPlacement('${d.id}')" class="px-3 py-1.5 bg-amber-500 text-slate-900 font-bold rounded-lg text-xs hover:bg-amber-400 transition shadow">Tempatkan</button>`;
+          }
+          const tr = document.createElement("tr");
+          tr.innerHTML = `
+              <td class="px-4 py-3">${idx + 1}</td>
+              <td class="px-4 py-3 font-semibold text-slate-900">${esc(d.name)}</td>
+              <td class="px-4 py-3 text-xs"><span class="bg-slate-100 px-2 py-1 rounded">${esc(d.statusType)}</span></td>
+              <td class="px-4 py-3 text-xs">${esc(d.caseType)}</td>
+              <td class="px-4 py-3">${btnPlace}</td>
+          `;
+          tbody.appendChild(tr);
+        });
       }
     }
 
-    function renderUnplaced() {
-        const unplaced = getActiveData().filter(d => !d.blok);
-        const tbody = document.getElementById('unplaced-tbody');
-        tbody.innerHTML = '';
-        if(unplaced.length === 0) {
-            document.getElementById('unplaced-empty').classList.remove('hidden');
-        } else {
-            document.getElementById('unplaced-empty').classList.add('hidden');
-            unplaced.forEach((d, idx) => {
-                let btnPlace = '';
-                if(permissions[currentRole].editPlace) {
-                    btnPlace = `<button onclick="openPlacement('${d.id}')" class="px-3 py-1.5 bg-amber-500 text-slate-900 font-bold rounded-lg text-xs hover:bg-amber-400 transition shadow">Tempatkan</button>`;
-                }
-                const tr = document.createElement('tr');
-                tr.innerHTML = `
-                    <td class="px-4 py-3">${idx+1}</td>
-                    <td class="px-4 py-3 font-semibold text-slate-900">${esc(d.name)}</td>
-                    <td class="px-4 py-3 text-xs"><span class="bg-slate-100 px-2 py-1 rounded">${esc(d.statusType)}</span></td>
-                    <td class="px-4 py-3 text-xs">${esc(d.caseType)}</td>
-                    <td class="px-4 py-3">${btnPlace}</td>
-                `;
-                tbody.appendChild(tr);
-            });
-        }
-    }
-
     function renderBebas() {
-        const bebas = allData.filter(d => d.is_free).sort((a,b) => new Date(b.bebas_date) - new Date(a.bebas_date));
-        const tbody = document.getElementById('bebas-tbody');
-        tbody.innerHTML = '';
-        if(bebas.length === 0) {
-            document.getElementById('bebas-empty').classList.remove('hidden');
-        } else {
-            document.getElementById('bebas-empty').classList.add('hidden');
-            const now = Date.now();
-            const twoDaysMs = 2 * 24 * 60 * 60 * 1000;
-            bebas.forEach((d, idx) => {
-                const age = now - new Date(d.bebas_date).getTime();
-                let remaining = twoDaysMs - age;
-                if(remaining < 0) remaining = 0;
-                let sisaMs = Math.floor(remaining / 60000);
-                const sisaHr = Math.floor(sisaMs / 60);
-                sisaMs = sisaMs % 60;
-                let sisaTeks = sisaHr > 0 ? `${sisaHr}j ${sisaMs}m lagi` : `${sisaMs}m lagi`;
+      const bebas = allData.filter(d => d.is_free).sort((a, b) => new Date(b.bebas_date) - new Date(a.bebas_date));
+      const tbody = document.getElementById("bebas-tbody");
+      tbody.innerHTML = "";
+      if (bebas.length === 0) {
+        document.getElementById("bebas-empty").classList.remove("hidden");
+      } else {
+        document.getElementById("bebas-empty").classList.add("hidden");
+        const now = Date.now();
+        const twoDaysMs = 2 * 24 * 60 * 60 * 1000;
+        bebas.forEach((d, idx) => {
+          const age = now - new Date(d.bebas_date).getTime();
+          let remaining = twoDaysMs - age;
+          if (remaining < 0 || Number.isNaN(remaining)) remaining = 0;
+          let sisaMs = Math.floor(remaining / 60000);
+          const sisaHr = Math.floor(sisaMs / 60);
+          sisaMs = sisaMs % 60;
+          let sisaTeks = sisaHr > 0 ? `${sisaHr}j ${sisaMs}m lagi` : `${sisaMs}m lagi`;
 
-                const tr = document.createElement('tr');
-                tr.innerHTML = `
-                    <td class="px-4 py-3">${idx+1}</td>
-                    <td class="px-4 py-3 font-semibold text-emerald-700">${esc(d.name)}</td>
-                    <td class="px-4 py-3 text-xs font-bold text-slate-700">${esc(d.bebas_type)}</td>
-                    <td class="px-4 py-3 text-xs text-slate-500">${new Date(d.bebas_date).toLocaleString('id-ID')}</td>
-                    <td class="px-4 py-3 text-[10px] text-amber-600 font-bold">${sisaTeks}</td>
-                `;
-                tbody.appendChild(tr);
-            });
-        }
+          const tr = document.createElement("tr");
+          tr.innerHTML = `
+              <td class="px-4 py-3">${idx + 1}</td>
+              <td class="px-4 py-3 font-semibold text-emerald-700">${esc(d.name)}</td>
+              <td class="px-4 py-3 text-xs font-bold text-slate-700">${esc(d.bebas_type)}</td>
+              <td class="px-4 py-3 text-xs text-slate-500">${new Date(d.bebas_date).toLocaleString("id-ID")}</td>
+              <td class="px-4 py-3 text-[10px] text-amber-600 font-bold">${sisaTeks}</td>
+          `;
+          tbody.appendChild(tr);
+        });
+      }
     }
 
     function renderMutasi() {
-        const mutasi = allData.filter(d => d.is_mutasi).sort((a,b) => new Date(b.mutasi_date) - new Date(a.mutasi_date));
-        document.getElementById('mutasi-count').textContent = `Total: ${mutasi.length}`;
-        const tbody = document.getElementById('mutasi-tbody');
-        tbody.innerHTML = '';
-        if(mutasi.length === 0) {
-            document.getElementById('mutasi-empty').classList.remove('hidden');
-        } else {
-            document.getElementById('mutasi-empty').classList.add('hidden');
-            mutasi.forEach((d, idx) => {
-                const tr = document.createElement('tr');
-                tr.className = "mutasi-row";
-                tr.innerHTML = `
-                    <td class="px-4 py-3">${idx+1}</td>
-                    <td class="px-4 py-3 font-semibold text-red-700">${esc(d.name)}</td>
-                    <td class="px-4 py-3 text-xs"><span class="bg-slate-100 px-2 py-1 rounded">${esc(d.statusType)}</span></td>
-                    <td class="px-4 py-3 text-xs">${esc(d.caseType)}</td>
-                    <td class="px-4 py-3 font-bold text-slate-800">${esc(d.mutasi_tujuan)}</td>
-                    <td class="px-4 py-3 text-xs text-slate-500">${new Date(d.mutasi_date).toLocaleString('id-ID')}</td>
-                `;
-                tbody.appendChild(tr);
-            });
-        }
+      const mutasi = allData.filter(d => d.is_mutasi).sort((a, b) => new Date(b.mutasi_date) - new Date(a.mutasi_date));
+      document.getElementById("mutasi-count").textContent = `Total: ${mutasi.length}`;
+      const tbody = document.getElementById("mutasi-tbody");
+      tbody.innerHTML = "";
+      if (mutasi.length === 0) {
+        document.getElementById("mutasi-empty").classList.remove("hidden");
+      } else {
+        document.getElementById("mutasi-empty").classList.add("hidden");
+        mutasi.forEach((d, idx) => {
+          const tr = document.createElement("tr");
+          tr.className = "mutasi-row";
+          tr.innerHTML = `
+              <td class="px-4 py-3">${idx + 1}</td>
+              <td class="px-4 py-3 font-semibold text-red-700">${esc(d.name)}</td>
+              <td class="px-4 py-3 text-xs"><span class="bg-slate-100 px-2 py-1 rounded">${esc(d.statusType)}</span></td>
+              <td class="px-4 py-3 text-xs">${esc(d.caseType)}</td>
+              <td class="px-4 py-3 font-bold text-slate-800">${esc(d.mutasi_tujuan)}</td>
+              <td class="px-4 py-3 text-xs text-slate-500">${new Date(d.mutasi_date).toLocaleString("id-ID")}</td>
+          `;
+          tbody.appendChild(tr);
+        });
+      }
     }
 
     function renderBlok() {
+      if (!currentRole || !permissions[currentRole]) return;
       const active = getActiveData();
-      const vBlocks = document.getElementById('blok-view');
-      const vRooms = document.getElementById('blok-room-view');
-      const vRes = document.getElementById('blok-resident-view');
-      const btnBack = document.getElementById('btn-back-blok');
-      
-      btnBack.classList.add("hidden");
-      vBlocks.classList.add('hidden');
-      vRooms.classList.add('hidden');
-      vRes.classList.add('hidden');
+      const vBlocks = document.getElementById("blok-view");
+      const vRooms = document.getElementById("blok-room-view");
+      const vRes = document.getElementById("blok-resident-view");
+      const btnBack = document.getElementById("btn-back-blok");
 
-      if(blokNavigation.view === "blocks") {
-        vBlocks.innerHTML = '';
-        vBlocks.classList.remove('hidden');
-        for(let blockName in roomsConf) {
+      btnBack.classList.add("hidden");
+      vBlocks.classList.add("hidden");
+      vRooms.classList.add("hidden");
+      vRes.classList.add("hidden");
+
+      if (blokNavigation.view === "blocks") {
+        vBlocks.innerHTML = "";
+        vBlocks.classList.remove("hidden");
+        for (let blockName in roomsConf) {
           const resCount = active.filter(d => d.blok === blockName).length;
-          const card = document.createElement('div');
+          const card = document.createElement("div");
           card.className = "bg-white p-5 rounded-2xl shadow-sm border border-slate-200 cursor-pointer hover:border-amber-500 hover:shadow-md transition group";
           card.onclick = () => { blokNavigation.view = "rooms"; blokNavigation.currentBlock = blockName; renderBlok(); };
           card.innerHTML = `
@@ -1728,18 +2129,18 @@
           `;
           vBlocks.appendChild(card);
         }
-      } 
-      else if(blokNavigation.view === "rooms") {
+      }
+      else if (blokNavigation.view === "rooms") {
         btnBack.classList.remove("hidden");
-        vRooms.classList.remove('hidden');
+        vRooms.classList.remove("hidden");
         const bName = blokNavigation.currentBlock;
         const rooms = roomsConf[bName];
-        const content = document.getElementById('blok-room-content');
+        const content = document.getElementById("blok-room-content");
         content.innerHTML = `<div class="col-span-full mb-2"><h3 class="text-lg font-bold border-l-4 border-amber-500 pl-3">${bName} - Daftar Kamar</h3></div>`;
-        
+
         rooms.forEach(r => {
           const resCount = active.filter(d => d.blok === bName && d.room === r).length;
-          const card = document.createElement('div');
+          const card = document.createElement("div");
           card.className = "bg-white p-4 rounded-xl shadow-sm border border-slate-200 cursor-pointer hover:border-amber-500 transition group flex justify-between items-center";
           card.onclick = () => { blokNavigation.view = "residents"; blokNavigation.currentRoom = r; renderBlok(); };
           card.innerHTML = `
@@ -1749,29 +2150,29 @@
           content.appendChild(card);
         });
       }
-      else if(blokNavigation.view === "residents") {
+      else if (blokNavigation.view === "residents") {
         btnBack.classList.remove("hidden");
-        vRes.classList.remove('hidden');
+        vRes.classList.remove("hidden");
         const bName = blokNavigation.currentBlock;
         const rName = blokNavigation.currentRoom;
         const res = active.filter(d => d.blok === bName && d.room === rName);
-        
-        const content = document.getElementById('blok-resident-content');
+
+        const content = document.getElementById("blok-resident-content");
         let html = `<div class="bg-slate-50 p-4 border-b border-slate-200 flex justify-between items-center"><h3 class="font-bold text-slate-800">${bName} - ${rName}</h3><span class="text-xs bg-slate-200 px-2 py-1 rounded font-bold">${res.length} WBP</span></div>`;
-        
-        if(res.length === 0) {
+
+        if (res.length === 0) {
           html += `<div class="p-8 text-center text-slate-500 text-sm">Kamar kosong.</div>`;
         } else {
           html += `<div class="divide-y divide-slate-100">`;
           res.forEach((d, idx) => {
-             let btnPlace = '';
-             if(permissions[currentRole].editPlace) {
-                 btnPlace = `<button onclick="openPlacement('${d.id}')" class="text-xs px-2 py-1 bg-slate-100 rounded hover:bg-amber-500 hover:text-white transition">Pindah</button>`;
-             }
-             html += `
+            let btnPlace = "";
+            if (permissions[currentRole].editPlace) {
+              btnPlace = `<button onclick="openPlacement('${d.id}')" class="text-xs px-2 py-1 bg-slate-100 rounded hover:bg-amber-500 hover:text-white transition">Pindah</button>`;
+            }
+            html += `
              <div class="p-3 flex items-center justify-between hover:bg-slate-50 transition">
                 <div class="flex items-center gap-3">
-                  <span class="text-slate-400 font-mono text-xs">${idx+1}</span>
+                  <span class="text-slate-400 font-mono text-xs">${idx + 1}</span>
                   <div>
                     <p class="font-bold text-sm text-slate-900">${esc(d.name)}</p>
                     <p class="text-[11px] text-slate-500 mt-0.5">${esc(d.statusType)} • ${esc(d.caseType)}</p>
@@ -1787,12 +2188,11 @@
     }
 
     window.backFromBlok = function() {
-      if(blokNavigation.view === "residents") { blokNavigation.view = "rooms"; blokNavigation.currentRoom = null; }
-      else if(blokNavigation.view === "rooms") { blokNavigation.view = "blocks"; blokNavigation.currentBlock = null; }
+      if (blokNavigation.view === "residents") { blokNavigation.view = "rooms"; blokNavigation.currentRoom = null; }
+      else if (blokNavigation.view === "rooms") { blokNavigation.view = "blocks"; blokNavigation.currentBlock = null; }
       renderBlok();
-    }
+    };
 
-    // Expose functions required by inline HTML handlers to window object
     window.logout = logout;
     window.toggleForm = toggleForm;
     window.toggleAdminPanel = toggleAdminPanel;
@@ -1812,22 +2212,22 @@
     window.closeBebasModal = closeBebasModal;
     window.closeMutasiModal = closeMutasiModal;
     window.clearAllSessions = clearAllSessions;
-    window.ubahStatusNapi = ubahStatusNapi; // Ekspose fungsi perubahan status ke DOM
+    window.ubahStatusNapi = ubahStatusNapi;
+    window.openCleanup = openCleanup;
 
-    // init
-    window.onload = function() {
+    function initApp() {
       lucide.createIcons();
-      loadData();
-      loadUsers();
-      loadSessions();
-      loadNotifications();
-      
-      // Default initial states
-      document.getElementById('login-username').value = '';
-      document.getElementById('login-password').value = '';
+      loadLogo();
+      loadFrontText();
+      document.getElementById("login-username").value = "";
+      document.getElementById("login-password").value = "";
+    }
 
-      setupFirebaseListeners();
-    };
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", initApp);
+    } else {
+      initApp();
+    }
   </script>
  </body>
 </html>
